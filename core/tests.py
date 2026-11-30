@@ -456,7 +456,7 @@ class UARestroomCareSystemTests(TestCase):
         # 2. Access Verifications Portal
         verif_resp = self.client.get(reverse('admin_verifications'))
         self.assertEqual(verif_resp.status_code, 200)
-        self.assertContains(verif_resp, "Student Identity Verifications")
+        self.assertContains(verif_resp, "Student &amp; Faculty Identity Verifications")
         self.assertTrue(verif_resp.wsgi_request.user.is_authenticated)
 
         # 3. Access Audit Logs
@@ -882,7 +882,8 @@ class FacultyRegistrationTests(TestCase):
         UserProfile.objects.create(user=admin, role='admin', is_verified=True)
         self.client.login(username='boss', password='Password123!')
         page = self.client.get(reverse('admin_verifications'))
-        self.assertContains(page, 'Professor / Teacher')
+        self.assertContains(page, 'Teacher / Faculty')
+        self.assertContains(page, 'Student &amp; Faculty Identity Verifications')
         self.assertContains(page, 'FAC-778899')
         self.client.post(reverse('verify_student', args=[user.profile.id, 'approve']))
         self.client.logout()

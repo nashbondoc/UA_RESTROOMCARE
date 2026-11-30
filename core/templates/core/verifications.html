@@ -1,6 +1,6 @@
 {% extends 'core/base.html' %}
 {% load static %}
-{% block title %}Student Identity Verifications — UA RESTROOMCARE{% endblock %}
+{% block title %}Student &amp; Faculty Identity Verifications — UA RESTROOMCARE{% endblock %}
 
 {% block content %}
 <div class="admin-dashboard-container mb-4">
@@ -11,8 +11,8 @@
                 <i class="bi bi-arrow-left fs-5"></i>
             </a>
             <div>
-                <h2 class="fw-bold mb-0 text-dark">Student Identity Verifications</h2>
-                <p class="small mb-0 text-muted">Review, inspect dual-sided ID cards, and approve or reject student account registrations</p>
+                <h2 class="fw-bold mb-0 text-dark">Student &amp; Faculty Identity Verifications</h2>
+                <p class="small mb-0 text-muted">Review, inspect dual-sided ID cards, and approve or reject student and faculty account registrations</p>
             </div>
         </div>
     </div>
@@ -32,9 +32,9 @@
             <table class="table table-hover align-middle mb-0">
                 <thead>
                     <tr style="border-bottom: 2px solid var(--card-border);">
-                        <th class="py-2.5 text-uppercase small text-muted">Student Full Name</th>
+                        <th class="py-2.5 text-uppercase small text-muted">Full Name &amp; Role</th>
                         <th class="py-2.5 text-uppercase small text-muted">Institutional Email</th>
-                        <th class="py-2.5 text-uppercase small text-muted">Student ID #</th>
+                        <th class="py-2.5 text-uppercase small text-muted">ID #</th>
                         <th class="py-2.5 text-uppercase small text-muted">ID Card Evidence</th>
                         <th class="py-2.5 text-uppercase small text-center text-muted">Action</th>
                     </tr>
@@ -44,19 +44,19 @@
                     <tr style="border-bottom: 1px solid var(--card-border);">
                         <td>
                             <strong class="text-dark">{{ profile.user.get_full_name|default:profile.user.email }}</strong>
+                            <div class="mt-1">
+                                {% if profile.role == 'professor' %}
+                                <span class="badge bg-info text-dark">Teacher / Faculty</span>
+                                {% else %}
+                                <span class="badge bg-primary">Student</span>
+                                {% endif %}
+                            </div>
                         </td>
                         <td>
                             <code class="text-dark">{{ profile.user.email }}</code>
                         </td>
                         <td>
                             <span class="badge bg-light text-dark border">{{ profile.student_id|default:"N/A" }}</span>
-                            <div class="mt-1">
-                                {% if profile.role == 'professor' %}
-                                <span class="badge bg-info text-dark">Professor / Teacher</span>
-                                {% else %}
-                                <span class="badge bg-primary">Student</span>
-                                {% endif %}
-                            </div>
                         </td>
                         <td>
                             <div class="d-flex align-items-center gap-2 mb-2">
@@ -96,7 +96,7 @@
                     <tr>
                         <td colspan="5" class="text-center py-5 text-muted">
 
-                            <div class="fw-semibold">No student identity verifications currently awaiting review.</div>
+                            <div class="fw-semibold">No student or faculty identity verifications currently awaiting review.</div>
                             <small class="text-muted">All student accounts are verified or no pending registrations exist.</small>
                         </td>
                     </tr>

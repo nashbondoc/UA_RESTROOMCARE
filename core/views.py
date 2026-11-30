@@ -672,7 +672,7 @@ def admin_dashboard(request):
         return redirect('dashboard')
 
     reports = RestroomReport.objects.all().order_by('-created_at')
-    pending_students_count = UserProfile.objects.filter(is_verified=False, role__in=['student', 'professor']).count()
+    pending_students_count = UserProfile.objects.filter(is_verified=False).exclude(role='admin').count()
     suspicious_logs = SuspiciousActivityLog.objects.filter(reviewed=False).order_by('-flagged_at')[:20]
 
     stats = {
@@ -704,7 +704,8 @@ def admin_verifications_view(request):
         messages.error(request, "Access Denied: Administrative privileges required.")
         return redirect('dashboard')
 
-    pending_students = UserProfile.objects.filter(is_verified=False, role__in=['student', 'professor']).select_related('user').order_by('-user__date_joined')
+    # All unverified Student AND Teacher/Faculty registrations (no role='student' filter); admins excluded.
+    pending_students = UserProfile.objects.filter(is_verified=False).exclude(role='admin').select_related('user').order_by('-user__date_joined')
     return render(request, 'core/verifications.html', {
         'pending_students': pending_students,
         'pending_count': pending_students.count(),
@@ -729,6 +730,7 @@ def verify_student(request, profile_id, action):
     student_user = target_profile.user
     student_name = student_user.get_full_name() or student_user.username
     student_id_no = target_profile.student_id or 'N/A'
+    role_label = 'Faculty' if target_profile.role == 'professor' else 'Student'
 
     if action == 'approve':
         target_profile.is_verified = True
@@ -742,7 +744,7 @@ def verify_student(request, profile_id, action):
             f"Approved student account: {student_name} (ID: {student_id_no}, Email: {student_user.email})",
             request
         )
-        messages.success(request, f"Student account for '{student_name}' has been verified and activated.")
+        messages.success(request, f"{role_label} account for '{student_name}' has been verified and activated.")
 
     elif action == 'reject':
         log_audit_event(
@@ -752,7 +754,7 @@ def verify_student(request, profile_id, action):
             request
         )
         student_user.delete()
-        messages.warning(request, f"Student registration for '{student_name}' has been rejected and permanently removed.")
+        messages.warning(request, f"{role_label} registration for '{student_name}' has been rejected and permanently removed.")
 
     # Redirect back to referring page (Verifications or Admin Dashboard)
     next_url = request.POST.get('next')
