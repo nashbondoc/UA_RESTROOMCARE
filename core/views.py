@@ -207,132 +207,6 @@ def login_view(request):
     return redirect('dashboard')
 
 
-from django.views.decorators.csrf import csrf_exempt
-
-def verify_google_id_token(id_token):
-    """
-    Verifies a Google ID token with Google's tokeninfo endpoint ONLY.
-    There is deliberately no offline/unsigned fallback: a forged or unsigned token must fail.
-    The token's audience must equal GOOGLE_CLIENT_ID and the e-mail must be verified by Google.
-    Returns the claims dict, or None if invalid.
-    """
-    client_id = getattr(settings, 'GOOGLE_CLIENT_ID', '')
-    if not id_token or not client_id:
-        return None
-    try:
-        resp = requests.get(
-            'https://oauth2.googleapis.com/tokeninfo',
-            params={'id_token': id_token},
-            timeout=5
-        )
-        if resp.status_code != 200:
-            return None
-        claims = resp.json()
-    except Exception:
-        return None
-
-    if claims.get('aud') != client_id:
-        return None
-    if str(claims.get('email_verified', '')).lower() != 'true':
-        return None
-    return claims
-
-
-@csrf_exempt
-def google_login_view(request):
-    """
-    Handle Google Sign-In with strict @ua.edu.ph institutional domain validation.
-    Accepts direct Google credential / ID token (server-verified) or fallback form fields.
-    Non-UA accounts are rejected with an explicit error message and security logging.
-    """
-    if request.method != 'POST':
-        return redirect('login')
-
-    email = ''
-    first_name = ''
-    last_name = ''
-
-    # 1. Check for Google ID Token (from One Tap, Google Sign-In button, or direct OAuth redirect)
-    id_token = request.POST.get('credential') or request.POST.get('id_token')
-    if id_token:
-        token_data = verify_google_id_token(id_token)
-        if token_data and 'email' in token_data:
-            email = token_data.get('email', '').strip().lower()
-            first_name = token_data.get('given_name') or token_data.get('name', '').split(' ')[0]
-            last_name = token_data.get('family_name') or ''
-        else:
-            messages.error(request, "Google authentication verification failed: Invalid identity token.")
-            return redirect('login')
-
-    # No fallback to client-supplied form fields: an e-mail address that Google has not
-    # vouched for (signed token) must never be able to start a session.
-    if not email:
-        messages.error(request, "Google authentication failed: a verified Google sign-in is required.")
-        _log_failed_login(request, request.POST.get('google_email', '').strip() or 'anonymous',
-                          "Google sign-in attempted without a verified Google token")
-        return redirect('login')
-
-    # Strict backend validation: only @ua.edu.ph allowed across all devices
-    if not email.endswith('@ua.edu.ph'):
-        log_audit_event(
-            None,
-            "Blocked Non-UA Google Login Attempt",
-            f"Unauthorized domain sign-in attempt with email '{email}'. Only @ua.edu.ph is permitted.",
-            request
-        )
-        SuspiciousActivityLog.objects.create(
-            user=None,
-            reason=f"Attempted Google Sign-In with unauthorized non-institutional email '{email}'.",
-            ip_address=get_client_ip(request)
-        )
-        messages.error(
-            request,
-            f"Access Restricted: '{email}' is not an authorized University of the Assumption account. "
-            "Google Sign-In is strictly restricted to official @ua.edu.ph student and faculty emails."
-        )
-        return redirect('login')
-
-    # User has valid @ua.edu.ph domain
-    username_candidate = email.split('@')[0]
-    user = User.objects.filter(Q(email__iexact=email) | Q(username__iexact=username_candidate)).first()
-
-    # If user does not exist, do NOT auto-provision. Redirect to registration with locked verified email.
-    if not user:
-        from django.urls import reverse
-        request.session['google_verified_email'] = email
-        register_url = reverse('register') + f"?email={email}&verified=google"
-        messages.error(
-            request,
-            "Account not registered. Please complete your registration first."
-        )
-        _log_failed_login(request, email, "Google account not registered")
-        return redirect(register_url)
-
-    if not (user.is_staff or user.is_superuser or is_admin(user)) and (not user.is_active or not _is_verified_for_portal(user)):
-        messages.warning(request, PENDING_MSG)
-        _log_failed_login(request, email, "Google account not verified / inactive", user)
-        return redirect('login')
-
-    if user.is_staff or user.is_superuser or is_admin(user):
-        logout(request)
-        log_audit_event(
-            user,
-            "Blocked Admin Google SSO Login (Student Portal)",
-            "Administrator attempted to authenticate via Student Google SSO and was redirected to Admin Portal.",
-            request
-        )
-        messages.error(
-            request,
-            "Access Denied: Administrative accounts must log in through the official Admin Portal."
-        )
-        return redirect('admin_login')
-
-    login(request, user)
-    log_audit_event(user, "Successful Sign-In", "Student/Faculty authenticated via Google SSO.", request)
-    messages.success(request, f"Welcome, {user.get_full_name() or user.username}! Successfully signed in with UA Google Account.")
-    return redirect('dashboard')
-
-
 def admin_login_view(request):
     """
     Dedicated Admin Portal (/admin-portal/login/).
@@ -673,7 +547,6 @@ def admin_dashboard(request):
 
     reports = RestroomReport.objects.all().order_by('-created_at')
     pending_students_count = UserProfile.objects.filter(is_verified=False).exclude(role='admin').count()
-    suspicious_logs = SuspiciousActivityLog.objects.filter(reviewed=False).order_by('-flagged_at')[:20]
 
     stats = {
         'total': reports.count(),
@@ -689,7 +562,29 @@ def admin_dashboard(request):
     return render(request, 'core/admin_dashboard.html', {
         'reports': reports,
         'stats': stats,
+    })
+
+
+@login_required
+def security_flags_view(request):
+    """
+    Dedicated Suspicious Activity & Security Log page (/control-center/security-flags/):
+    - Lists every unreviewed security flag with a Mark Reviewed action.
+    """
+    if not is_admin(request.user):
+        log_audit_event(
+            request.user,
+            "Unauthorized Admin Access",
+            "Non-admin user attempted to access the Security Flags page directly.",
+            request
+        )
+        messages.error(request, "Access denied. Administrative privileges required.")
+        return redirect('dashboard')
+
+    suspicious_logs = SuspiciousActivityLog.objects.filter(reviewed=False).select_related('user').order_by('-flagged_at')
+    return render(request, 'core/security_flags.html', {
         'suspicious_logs': suspicious_logs,
+        'unreviewed_count': suspicious_logs.count(),
     })
 
 
@@ -820,7 +715,7 @@ def mark_suspicious_reviewed(request, log_id):
         request
     )
     messages.success(request, f"Suspicious activity entry #{log_id} marked as reviewed.")
-    return redirect('admin_dashboard')
+    return redirect('security_flags')
 
 
 @login_required

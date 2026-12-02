@@ -740,11 +740,176 @@
                 scroll-behavior: auto !important;
             }
         }
+
+        /* ===== Admin left-sidebar layout (desktop docked, mobile slide-in drawer) ===== */
+        .admin-shell { display: flex; flex: 1 1 auto; width: 100%; min-height: 100vh; min-height: 100dvh; }
+        .admin-sidebar {
+            flex: 0 0 250px;
+            width: 250px;
+            background: #ffffff;
+            border-right: 1px solid var(--card-border);
+            display: flex;
+            flex-direction: column;
+            position: sticky;
+            top: 0;
+            height: 100vh;
+            height: 100dvh;
+            overflow-y: auto;
+            overflow-x: hidden;
+            padding: 1rem 0.75rem;
+            z-index: 1040;
+        }
+        .admin-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
+        .admin-content { padding: 1.5rem; min-width: 0; }
+        .admin-topbar { display: none; }
+        .admin-backdrop { display: none; }
+
+        .sidebar-brand {
+            display: flex;
+            align-items: center;
+            gap: 0.6rem;
+            padding: 0.25rem 0.5rem 1rem;
+            margin-bottom: 0.75rem;
+            border-bottom: 1px solid var(--card-border);
+            text-decoration: none;
+        }
+        .sidebar-nav { display: flex; flex-direction: column; gap: 0.25rem; }
+        .sidebar-link {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            width: 100%;
+            padding: 0.6rem 0.85rem;
+            border: 1px solid transparent;
+            border-radius: var(--radius);
+            background: transparent;
+            color: #334155;
+            font-size: 0.92rem;
+            font-weight: 600;
+            text-align: left;
+            text-decoration: none;
+            white-space: nowrap;
+            cursor: pointer;
+            transition: background-color var(--transition-fast), color var(--transition-fast);
+        }
+        .sidebar-link:hover { background: #f1f5f9; color: #1e3a8a; }
+        .sidebar-link.active { background: #e0f2fe; border-color: #bae6fd; color: #1e3a8a; font-weight: 700; }
+        .sidebar-toggle::after {
+            content: "";
+            margin-left: auto;
+            width: 0.45rem;
+            height: 0.45rem;
+            border-right: 2px solid currentColor;
+            border-bottom: 2px solid currentColor;
+            transform: rotate(45deg);
+            transition: transform 0.2s ease;
+        }
+        .sidebar-toggle[aria-expanded="true"]::after { transform: rotate(-135deg); }
+        .sidebar-sub { display: flex; flex-direction: column; gap: 0.2rem; padding: 0.25rem 0 0.25rem 0.9rem; margin-left: 0.85rem; border-left: 1px solid var(--card-border); }
+        .sidebar-sub .sidebar-link { font-size: 0.88rem; font-weight: 500; padding: 0.5rem 0.75rem; }
+        .sidebar-sub .sidebar-link.active { font-weight: 700; }
+        .sidebar-footer { margin-top: auto; padding-top: 1rem; border-top: 1px solid var(--card-border); }
+
+        @media (max-width: 767.98px) {
+            .admin-sidebar {
+                position: fixed;
+                top: 0;
+                bottom: 0;
+                left: 0;
+                height: 100%;
+                width: 260px;
+                max-width: 85vw;
+                flex: none;
+                transform: translateX(-100%);
+                visibility: hidden;
+                transition: transform 0.25s ease, visibility 0s linear 0.25s;
+                z-index: 1070;
+            }
+            .admin-sidebar.open {
+                transform: translateX(0);
+                visibility: visible;
+                transition: transform 0.25s ease;
+                box-shadow: 0 0 40px rgba(15, 23, 42, 0.25);
+            }
+            .admin-backdrop {
+                display: block;
+                position: fixed;
+                inset: 0;
+                background: rgba(15, 23, 42, 0.45);
+                opacity: 0;
+                pointer-events: none;
+                transition: opacity 0.25s ease;
+                z-index: 1060;
+            }
+            .admin-backdrop.show { opacity: 1; pointer-events: auto; }
+            .admin-topbar {
+                display: flex;
+                align-items: center;
+                gap: 0.75rem;
+                position: sticky;
+                top: 0;
+                z-index: 1030;
+                background: rgba(255, 255, 255, 0.97);
+                border-bottom: 1px solid var(--card-border);
+                padding: 0.55rem 0.75rem;
+            }
+            .admin-content { padding: 1rem 0.75rem; }
+        }
     </style>
     {% block extra_head %}{% endblock %}
 </head>
 <body>
 
+    {% if is_admin_layout %}
+    <!-- ADMIN LAYOUT: left sidebar + fluid main area -->
+    <div class="admin-shell">
+        <div class="admin-backdrop" id="adminBackdrop"></div>
+        {% with current=request.resolver_match.url_name %}
+        <aside class="admin-sidebar" id="adminSidebar" aria-label="Admin navigation">
+            <a class="sidebar-brand" href="{% url 'admin_dashboard' %}">
+                <img src="{% static 'img/ua_seal.png' %}" alt="University of the Assumption Seal" class="brand-logo-img">
+                <span class="brand-title">UA RESTROOMCARE</span>
+            </a>
+
+            <nav class="sidebar-nav">
+                <a class="sidebar-link {% if current == 'admin_dashboard' %}active{% endif %}" href="{% url 'admin_dashboard' %}">Control Center</a>
+                <a class="sidebar-link {% if current == 'admin_verifications' %}active{% endif %}" href="{% url 'admin_verifications' %}">
+                    Verifications
+                    {% if pending_verifications_count > 0 %}
+                        <span class="badge rounded-pill bg-danger ms-auto" style="font-size: 0.65rem; padding: 0.25em 0.55em;">{{ pending_verifications_count }}</span>
+                    {% endif %}
+                </a>
+
+                <button type="button" class="sidebar-link sidebar-toggle {% if current == 'security_flags' or current == 'audit_logs' %}active{% endif %}"
+                        data-bs-toggle="collapse" data-bs-target="#securityLogsMenu"
+                        aria-expanded="{% if current == 'security_flags' or current == 'audit_logs' %}true{% else %}false{% endif %}"
+                        aria-controls="securityLogsMenu">Security &amp; Logs</button>
+                <div class="collapse {% if current == 'security_flags' or current == 'audit_logs' %}show{% endif %}" id="securityLogsMenu">
+                    <div class="sidebar-sub">
+                        <a class="sidebar-link {% if current == 'security_flags' %}active{% endif %}" href="{% url 'security_flags' %}">Suspicious Activity</a>
+                        <a class="sidebar-link {% if current == 'audit_logs' %}active{% endif %}" href="{% url 'audit_logs' %}">Audit Logs</a>
+                    </div>
+                </div>
+            </nav>
+
+            <div class="sidebar-footer">
+                <div class="d-flex align-items-center gap-2 px-1 mb-2">
+                    <span class="fw-semibold text-dark small text-truncate">{{ user.username }}</span>
+                    <span class="badge bg-warning text-dark fw-bold" style="font-size: 0.65rem;">Admin</span>
+                </div>
+                <a href="{% url 'logout' %}" class="btn btn-outline-secondary btn-sm w-100 fw-semibold">Logout</a>
+            </div>
+        </aside>
+        {% endwith %}
+
+        <div class="admin-main">
+            <header class="admin-topbar">
+                <button type="button" class="btn btn-outline-secondary btn-sm px-2 py-1" id="adminSidebarToggle" aria-label="Toggle navigation menu" aria-controls="adminSidebar" aria-expanded="false">
+                    <i class="bi bi-list fs-5"></i>
+                </button>
+                <span class="brand-title">UA RESTROOMCARE</span>
+            </header>
+    {% else %}
     <!-- Top Navigation Bar -->
     <nav class="navbar navbar-expand-lg navbar-custom sticky-top py-2.5">
         <div class="container">
@@ -833,9 +998,10 @@
             </div>
         </div>
     </nav>
+    {% endif %}
 
     <!-- Main Content Area -->
-    <main class="container py-4 flex-grow-1">
+    <main class="{% if is_admin_layout %}admin-content{% else %}container py-4{% endif %} flex-grow-1">
         {% if messages %}
             {% for message in messages %}
                 <div class="alert alert-care alert-dismissible fade show p-3 mb-4 d-flex align-items-center justify-content-between" role="alert">
@@ -877,6 +1043,10 @@
             </div>
         </div>
     </footer>
+    {% if is_admin_layout %}
+        </div><!-- /.admin-main -->
+    </div><!-- /.admin-shell -->
+    {% endif %}
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
     <script>
@@ -889,6 +1059,30 @@
             });
         });
     </script>
+    {% if is_admin_layout %}
+    <script>
+        // Responsive admin sidebar drawer (mobile < 768px); docked on larger screens
+        (function () {
+            var sidebar = document.getElementById('adminSidebar');
+            var backdrop = document.getElementById('adminBackdrop');
+            var toggle = document.getElementById('adminSidebarToggle');
+            if (!sidebar || !toggle) return;
+            function setOpen(open) {
+                sidebar.classList.toggle('open', open);
+                if (backdrop) backdrop.classList.toggle('show', open);
+                toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+                document.body.style.overflow = open ? 'hidden' : '';
+            }
+            toggle.addEventListener('click', function () { setOpen(!sidebar.classList.contains('open')); });
+            if (backdrop) backdrop.addEventListener('click', function () { setOpen(false); });
+            sidebar.querySelectorAll('a.sidebar-link').forEach(function (a) {
+                a.addEventListener('click', function () { setOpen(false); });
+            });
+            document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setOpen(false); });
+            window.addEventListener('resize', function () { if (window.innerWidth >= 768) setOpen(false); });
+        })();
+    </script>
+    {% endif %}
     {% block extra_scripts %}{% endblock %}
 </body>
 </html>

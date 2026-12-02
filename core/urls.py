@@ -5,7 +5,6 @@ urlpatterns = [
     # 1. Authentication & Portal Access
     path('', views.login_view, name='login'),
     path('login/', views.login_view, name='login_alias'),
-    path('google-login/', views.google_login_view, name='google_login'),
     path('admin-portal/login/', views.admin_login_view, name='admin_login'),
     path('logout/', views.logout_view, name='logout'),
 
@@ -21,6 +20,7 @@ urlpatterns = [
     path('admin-dashboard/', views.admin_dashboard, name='admin_dashboard'),
     path('verifications/', views.admin_verifications_view, name='admin_verifications'),
     path('update-status/<int:report_id>/', views.update_report_status, name='update_status'),
+    path('control-center/security-flags/', views.security_flags_view, name='security_flags'),
     path('review-suspicious/<int:log_id>/', views.mark_suspicious_reviewed, name='mark_suspicious_reviewed'),
     path('audit-logs/', views.audit_logs_view, name='audit_logs'),
 

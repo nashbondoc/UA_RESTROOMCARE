@@ -165,57 +165,6 @@
         </table>
     </div>
 </div>
-
-<!-- SECTION 3: SUSPICIOUS ACTIVITY & ACCESS SECURITY LOG -->
-<div class="glass-card-pro p-3 p-md-4">
-    <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
-        <div class="d-flex align-items-center gap-2">
-<h5 class="fw-bold mb-0 text-dark">Suspicious Activity & Security Log</h5>
-        </div>
-        <span class="badge bg-danger text-white px-3 py-1.5" style="font-size: 0.75rem;">
-            {{ stats.suspicious }} Unreviewed Flags
-        </span>
-    </div>
-
-    <div class="table-responsive">
-        <table class="table table-hover align-middle mb-0">
-            <thead>
-                <tr style="border-bottom: 2px solid var(--card-border);">
-                    <th class="py-2.5 text-uppercase small text-muted">Flagged At</th>
-                    <th class="py-2.5 text-uppercase small text-muted">Target User</th>
-                    <th class="py-2.5 text-uppercase small text-muted">Security Reason</th>
-                    <th class="py-2.5 text-uppercase small text-muted">IP Address</th>
-                    <th class="py-2.5 text-uppercase small text-center text-muted">Action</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for log in suspicious_logs %}
-                <tr style="border-bottom: 1px solid var(--card-border);">
-                    <td class="small text-muted">{{ log.flagged_at|date:"M d, Y H:i:s" }}</td>
-                    <td>
-                        <strong class="text-dark">{{ log.user.username|default:"Unauthenticated" }}</strong>
-                    </td>
-                    <td>
-                        <span class="small fw-semibold text-danger">{{ log.reason }}</span>
-                    </td>
-                    <td class="small font-monospace text-muted">{{ log.ip_address|default:"N/A" }}</td>
-                    <td class="text-center">
-                        <a href="{% url 'mark_suspicious_reviewed' log.id %}" class="btn btn-outline-secondary btn-sm px-3 py-1 small">
-                            Mark Reviewed
-                        </a>
-                    </td>
-                </tr>
-                {% empty %}
-                <tr>
-                    <td colspan="5" class="text-center py-4 text-muted">
-                        No unreviewed suspicious activities detected.
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    </div>
-</div>
 </div>
 
 <!-- ============================================================== -->

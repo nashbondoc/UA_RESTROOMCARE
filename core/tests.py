@@ -21,15 +21,6 @@ class UARestroomCareSystemTests(TestCase):
     def setUp(self):
         self.client = Client()
 
-        # Stub Google's tokeninfo verification: token "g:<email>" == Google vouches for <email>.
-        def fake_google(token):
-            if token and token.startswith('g:'):
-                return {'email': token[2:], 'email_verified': 'true', 'given_name': 'G'}
-            return None
-        patcher = patch('core.views.verify_google_id_token', side_effect=fake_google)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
         # Create Admin User
         self.admin_user = User.objects.create_superuser(
             username='admin_boss',
@@ -105,23 +96,6 @@ class UARestroomCareSystemTests(TestCase):
         follow_response = self.client.post(reverse('login'), {
             'username': 'admin_boss',
             'password': 'Password123!'
-        }, follow=True)
-        self.assertContains(follow_response, "Administrative accounts must log in through the official Admin Portal.")
-        self.assertFalse(follow_response.wsgi_request.user.is_authenticated)
-
-    def test_admin_blocked_from_google_student_login(self):
-        """When an Admin attempts Google Sign-In on the Student Portal, they are logged out and redirected to Admin Portal."""
-        response = self.client.post(reverse('google_login'), {
-            'credential': 'g:' + self.admin_user.email,
-            'google_first_name': 'Admin',
-            'google_last_name': 'Boss'
-        })
-        self.assertRedirects(response, reverse('admin_login'))
-
-        follow_response = self.client.post(reverse('google_login'), {
-            'credential': 'g:' + self.admin_user.email,
-            'google_first_name': 'Admin',
-            'google_last_name': 'Boss'
         }, follow=True)
         self.assertContains(follow_response, "Administrative accounts must log in through the official Admin Portal.")
         self.assertFalse(follow_response.wsgi_request.user.is_authenticated)
@@ -488,100 +462,6 @@ class UARestroomCareSystemTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "@ua.edu.ph")
 
-    # -------------------------------------------------------------
-    # 7. GOOGLE SSO & INSTITUTIONAL DOMAIN VALIDATION TESTS
-    # -------------------------------------------------------------
-
-    def test_google_login_rejects_non_ua_domain(self):
-        """Google sign-in strictly blocks non-@ua.edu.ph accounts and logs suspicious activity."""
-        response = self.client.post(reverse('google_login'), {
-            'credential': 'g:' + 'intruder@gmail.com',
-            'google_first_name': 'External'
-        })
-        self.assertRedirects(response, reverse('login'))
-        
-        # Verify error message was delivered
-        response_follow = self.client.post(reverse('google_login'), {
-            'credential': 'g:' + 'intruder@gmail.com',
-            'google_first_name': 'External'
-        }, follow=True)
-        self.assertContains(response_follow, "Access Restricted")
-        self.assertContains(response_follow, "@ua.edu.ph")
-
-        # Verify SuspiciousActivityLog entry
-        self.assertTrue(
-            SuspiciousActivityLog.objects.filter(
-                reason__icontains="Attempted Google Sign-In with unauthorized non-institutional email 'intruder@gmail.com'"
-            ).exists()
-        )
-
-    def test_google_login_unregistered_ua_redirects_to_register(self):
-        """Google sign-in with unregistered @ua.edu.ph email redirects to registration with pre-filled email."""
-        unregistered_email = 'newstudent@ua.edu.ph'
-        response = self.client.post(reverse('google_login'), {
-            'credential': 'g:' + unregistered_email,
-            'google_first_name': 'New',
-            'google_last_name': 'Student'
-        })
-        expected_url = reverse('register') + f"?email={unregistered_email}&verified=google"
-        self.assertRedirects(response, expected_url)
-
-        # Verify alert message appears on registration page
-        follow_response = self.client.post(reverse('google_login'), {
-            'credential': 'g:' + unregistered_email,
-            'google_first_name': 'New',
-            'google_last_name': 'Student'
-        }, follow=True)
-        self.assertContains(follow_response, "Account not registered. Please complete your registration first.")
-        # Pre-filled email in the form
-        self.assertContains(follow_response, unregistered_email)
-        # Verified Google email is marked readonly
-        self.assertContains(follow_response, 'readonly="readonly"')
-
-    def test_google_login_allows_existing_registered_ua_student(self):
-        """Google sign-in directly authenticates existing registered @ua.edu.ph accounts."""
-        response = self.client.post(reverse('google_login'), {
-            'credential': 'g:' + self.student_user.email,
-            'google_first_name': 'Student',
-            'google_last_name': 'User'
-        })
-        self.assertRedirects(response, reverse('dashboard'))
-
-        # Verify user is logged in
-        follow_response = self.client.get(reverse('dashboard'))
-        self.assertEqual(follow_response.status_code, 200)
-
-    def test_google_id_token_server_verification(self):
-        """Only Google-verified tokens can sign in; unsigned/forged tokens and raw e-mail fields are rejected."""
-        # 1. Valid registered UA student with a verified Google token
-        response = self.client.post(reverse('google_login'), {'credential': 'g:' + self.student_user.email})
-        self.assertRedirects(response, reverse('dashboard'))
-        self.client.logout()
-
-        # 2. Unregistered UA student -> redirect to register with locked email
-        response2 = self.client.post(reverse('google_login'), {'credential': 'g:token_student@ua.edu.ph'}, follow=True)
-        self.assertContains(response2, 'Account not registered. Please complete your registration first.')
-        self.assertContains(response2, 'readonly="readonly"')
-
-        # 3. Non-UA Google token -> strictly blocked
-        response3 = self.client.post(reverse('google_login'), {'credential': 'g:intruder.token@gmail.com'}, follow=True)
-        self.assertContains(response3, "Access Restricted")
-
-    def test_google_login_bypass_with_raw_email_or_unsigned_token_is_rejected(self):
-        """Posting a victim's e-mail or a hand-made unsigned JWT must NOT create a session."""
-        import json, base64
-        h = base64.urlsafe_b64encode(json.dumps({'alg': 'none'}).encode()).decode().rstrip('=')
-        pl = base64.urlsafe_b64encode(json.dumps({'email': self.student_user.email}).encode()).decode().rstrip('=')
-        forged = f"{h}.{pl}.sig"
-
-        # Raw e-mail field with no token: never trusted.
-        r1 = self.client.post(reverse('google_login'), {'google_email': self.student_user.email}, follow=True)
-        self.assertFalse(r1.wsgi_request.user.is_authenticated)
-        # Forged unsigned token: the (stubbed) Google verifier rejects anything not issued by Google.
-        r2 = self.client.post(reverse('google_login'), {'credential': forged}, follow=True)
-        self.assertFalse(r2.wsgi_request.user.is_authenticated)
-        self.assertTrue(AuditLog.objects.filter(action='Failed Login Attempt').exists())
-
     def test_login_does_not_rewrite_password_hash(self):
         """Logging in must not re-hash the password (would desync sessions across serverless instances)."""
         before = User.objects.get(pk=self.admin_user.pk).password
@@ -661,16 +541,61 @@ class UARestroomCareSystemTests(TestCase):
         resp = self.client.post(reverse('login'), {'username': 'ok_prof@ua.edu.ph', 'password': 'Password123!'})
         self.assertRedirects(resp, reverse('dashboard'))
 
-    def test_google_login_requires_verified_profile(self):
-        self._make_student('g_pending', '2025000005', verified=False, active=True)
-        resp = self.client.post(reverse('google_login'), {'credential': 'g:g_pending@ua.edu.ph'}, follow=True)
-        self.assertFalse(resp.wsgi_request.user.is_authenticated)
-
     def test_all_dashboards_require_login(self):
-        for name in ('dashboard', 'submit_report', 'admin_dashboard', 'admin_verifications', 'audit_logs'):
+        for name in ('dashboard', 'submit_report', 'admin_dashboard', 'admin_verifications', 'audit_logs', 'security_flags'):
             resp = self.client.get(reverse(name))
             self.assertEqual(resp.status_code, 302, name)
             self.assertIn(reverse('login'), resp.url, name)
+
+    def test_google_oauth_removed_from_login_and_urls(self):
+        from django.urls import NoReverseMatch
+        with self.assertRaises(NoReverseMatch):
+            reverse('google_login')
+        self.assertEqual(self.client.post('/google-login/', {'credential': 'x'}).status_code, 404)
+        for url in (reverse('login'), reverse('login_alias')):
+            page = self.client.get(url)
+            self.assertEqual(page.status_code, 200)
+            self.assertNotContains(page, 'Sign in with Google')
+            self.assertNotContains(page, 'Or continue with')
+            self.assertNotContains(page, 'Institutional access restricted to')
+            self.assertContains(page, 'Sign In to Portal')
+
+    def test_security_flags_page_and_sidebar_navigation(self):
+        flag = SuspiciousActivityLog.objects.create(user=self.student_user, reason='Test security flag XYZ', ip_address='10.0.0.9')
+        # Students cannot open the security page
+        self.client.login(username='student_john', password='Password123!')
+        self.assertEqual(self.client.get(reverse('security_flags')).status_code, 302)
+        self.client.logout()
+
+        self.client.login(username='admin_boss', password='Password123!')
+        dash = self.client.get(reverse('admin_dashboard'))
+        self.assertEqual(dash.status_code, 200)
+        self.assertNotContains(dash, 'Test security flag XYZ')
+        self.assertNotContains(dash, 'Suspicious Activity &amp; Security Log')
+        # Left sidebar with dropdown links is rendered for admins
+        self.assertContains(dash, 'id="adminSidebar"')
+        self.assertContains(dash, 'Security &amp; Logs')
+        self.assertContains(dash, reverse('security_flags'))
+        self.assertContains(dash, reverse('audit_logs'))
+
+        page = self.client.get(reverse('security_flags'))
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'Suspicious Activity &amp; Security Log')
+        self.assertContains(page, 'Test security flag XYZ')
+        self.assertContains(page, '1 Unreviewed Flags')
+        self.assertContains(page, reverse('mark_suspicious_reviewed', args=[flag.id]))
+
+        resp = self.client.get(reverse('mark_suspicious_reviewed', args=[flag.id]))
+        self.assertRedirects(resp, reverse('security_flags'))
+        flag.refresh_from_db()
+        self.assertTrue(flag.reviewed)
+        self.assertContains(self.client.get(reverse('security_flags')), '0 Unreviewed Flags')
+
+    def test_students_do_not_get_admin_sidebar(self):
+        self.client.login(username='student_john', password='Password123!')
+        page = self.client.get(reverse('dashboard'))
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, 'id="adminSidebar"')
 
     def test_audit_log_records_sign_in_failed_and_sign_out_with_role(self):
         # Failed (anonymous, unknown account)
@@ -713,7 +638,7 @@ class UARestroomCareSystemTests(TestCase):
 
     def test_admin_session_survives_switching_between_all_admin_pages(self):
         self.client.post(reverse('admin_login'), {'username': 'admin_boss', 'password': 'Password123!'})
-        sequence = ['admin_dashboard', 'admin_verifications', 'audit_logs'] * 4
+        sequence = ['admin_dashboard', 'admin_verifications', 'audit_logs', 'security_flags'] * 4
         for name in sequence:
             resp = self.client.get(reverse(name))
             self.assertEqual(resp.status_code, 200, name)
@@ -816,33 +741,6 @@ class UARestroomCareSystemTests(TestCase):
         )
         self.assertTrue(report.photo_url.startswith('/media/'))
 
-
-class GoogleTokenVerifierTests(TestCase):
-    """verify_google_id_token must never trust an unsigned/forged token."""
-
-    def test_unsigned_token_rejected_without_google_confirmation(self):
-        import json, base64
-        from django.test import override_settings
-        from core.views import verify_google_id_token
-        h = base64.urlsafe_b64encode(json.dumps({'alg': 'none'}).encode()).decode().rstrip('=')
-        pl = base64.urlsafe_b64encode(json.dumps({'email': 'a@ua.edu.ph'}).encode()).decode().rstrip('=')
-        forged = f"{h}.{pl}.sig"
-        with override_settings(GOOGLE_CLIENT_ID='cid'):
-            with patch('core.views.requests.get', side_effect=Exception('offline')):
-                self.assertIsNone(verify_google_id_token(forged))
-            bad = MagicMock(status_code=400)
-            with patch('core.views.requests.get', return_value=bad):
-                self.assertIsNone(verify_google_id_token(forged))
-            wrong_aud = MagicMock(status_code=200)
-            wrong_aud.json.return_value = {'email': 'a@ua.edu.ph', 'aud': 'other', 'email_verified': 'true'}
-            with patch('core.views.requests.get', return_value=wrong_aud):
-                self.assertIsNone(verify_google_id_token(forged))
-            good = MagicMock(status_code=200)
-            good.json.return_value = {'email': 'a@ua.edu.ph', 'aud': 'cid', 'email_verified': 'true'}
-            with patch('core.views.requests.get', return_value=good):
-                self.assertEqual(verify_google_id_token(forged)['email'], 'a@ua.edu.ph')
-        with override_settings(GOOGLE_CLIENT_ID=''):
-            self.assertIsNone(verify_google_id_token(forged))
 
 class FacultyRegistrationTests(TestCase):
     """Unified Student / Teacher-Faculty registration, verification and ID login."""

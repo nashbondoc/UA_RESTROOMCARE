@@ -1,18 +1,19 @@
-from django.conf import settings
 from .models import UserProfile
 
-def google_oauth_settings(request):
-    """Expose Google OAuth Client ID and admin stats safely."""
+
+def admin_layout_context(request):
+    """Expose admin-layout flag and pending verification count to every template."""
     pending_count = 0
+    is_admin_layout = False
     user = getattr(request, 'user', None)
     if user and user.is_authenticated and (user.is_superuser or user.is_staff or getattr(getattr(user, 'profile', None), 'role', None) == 'admin'):
+        is_admin_layout = True
         try:
             pending_count = UserProfile.objects.filter(is_verified=False).exclude(role='admin').count()
         except Exception:
             pending_count = 0
 
     return {
-        'GOOGLE_CLIENT_ID': getattr(settings, 'GOOGLE_CLIENT_ID', ''),
+        'is_admin_layout': is_admin_layout,
         'pending_verifications_count': pending_count,
     }
-
