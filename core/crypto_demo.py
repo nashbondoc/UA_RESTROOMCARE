@@ -31,7 +31,7 @@ def demonstrate_ecc_aes_gcm():
     print("\n[Step 3] Deriving Symmetric Key via HKDF...")
     hkdf = HKDF(
         algorithm=hashes.SHA256(),
-        length=32,
+        length=32, 
         salt=None,
         info=b'restroomcare report payload',
     )
