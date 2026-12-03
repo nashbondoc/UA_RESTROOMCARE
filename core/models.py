@@ -11,7 +11,7 @@ class UserProfile(models.Model):
         ('admin', 'Administrator/Authorized Personnel'),
     )
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')
-    role = models.CharField(max_length=20, choices=ROLE_CHOICES, default='student')
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES, default='student', db_index=True)
     department = models.CharField(max_length=100, blank=True, null=True)
     
     # Student ID Verification Fields (Front: Photo/Name, Back: ID Number/Barcode)
@@ -20,7 +20,7 @@ class UserProfile(models.Model):
     id_picture_back = models.ImageField(upload_to='student_ids/', blank=True, null=True)  # Back
     id_picture_data = models.TextField(blank=True, null=True)  # Base64 Data URI (Front)
     id_picture_back_data = models.TextField(blank=True, null=True)  # Base64 Data URI (Back)
-    is_verified = models.BooleanField(default=False)
+    is_verified = models.BooleanField(default=False, db_index=True)
 
     @property
     def id_picture_front(self):
@@ -97,10 +97,10 @@ class RestroomReport(models.Model):
     photo = models.ImageField(upload_to='report_photos/', blank=True, null=True)
     photo_data = models.TextField(blank=True, null=True)  # Base64 Data URI
     is_urgent = models.BooleanField(default=False)
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Pending')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='Pending', db_index=True)
     rejection_reason = models.TextField(blank=True, null=True)
     resolution_notes = models.TextField(blank=True, null=True)
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     @property
@@ -123,7 +123,7 @@ class AuditLog(models.Model):
     action = models.CharField(max_length=255)
     details = models.TextField(blank=True, null=True)
     ip_address = models.GenericIPAddressField(null=True, blank=True)
-    timestamp = models.DateTimeField(auto_now_add=True)
+    timestamp = models.DateTimeField(auto_now_add=True, db_index=True)
 
     # `details` is stored as "[user=<name>|role=<role>] <text>" by core.utils.log_audit_event so every
     # entry (including failed sign-ins by anonymous visitors) records who and in what role.
@@ -157,8 +157,8 @@ class SuspiciousActivityLog(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, null=True, blank=True)
     reason = models.CharField(max_length=255)
     ip_address = models.GenericIPAddressField(null=True, blank=True)
-    flagged_at = models.DateTimeField(auto_now_add=True)
-    reviewed = models.BooleanField(default=False)
+    flagged_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    reviewed = models.BooleanField(default=False, db_index=True)
 
     def __str__(self):
         username = self.user.username if self.user else "Unauthenticated"

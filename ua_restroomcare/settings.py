@@ -63,12 +63,17 @@ WSGI_APPLICATION = 'ua_restroomcare.wsgi.application'
 # Uses DATABASE_URL (Supabase PostgreSQL) when set; otherwise local db.sqlite3.
 import dj_database_url
 
+_db_config = dj_database_url.config(
+    default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
+    conn_max_age=60,
+    ssl_require=bool(os.environ.get('DATABASE_URL')),
+)
+_db_config['CONN_HEALTH_CHECKS'] = True
+if os.environ.get('DATABASE_URL'):
+    _db_config.setdefault('OPTIONS', {})['sslmode'] = 'require'
+
 DATABASES = {
-    'default': dj_database_url.config(
-        default=f"sqlite:///{BASE_DIR / 'db.sqlite3'}",
-        conn_max_age=600,
-        ssl_require=bool(os.environ.get('DATABASE_URL')),
-    )
+    'default': _db_config,
 }
 
 
@@ -112,6 +117,7 @@ STORAGES = {
     'default': {'BACKEND': 'core.storage.DatabaseStorage'},
     'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
 }
+WHITENOISE_MAX_AGE = 31536000  # 1-year immutable cache for static assets on Vercel
 
 # Media files (Student IDs and Report Evidence Photos)
 # Uses writable /tmp/media on Vercel serverless environment to prevent Errno 30 Read-only file system

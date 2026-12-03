@@ -20,7 +20,7 @@ from django.contrib.auth.views import (
 )
 from django.urls import reverse_lazy
 from django.contrib import messages
-from django.db.models import Q
+from django.db.models import Q, Count, Case, When, Value, BooleanField
 
 from .models import RestroomReport, RestroomLocation, AuditLog, SuspiciousActivityLog, UserProfile, StoredFile
 from .forms import RestroomReportForm, StudentRegistrationForm, InstitutionalPasswordResetForm
@@ -37,6 +37,28 @@ def is_admin(user):
     return bool(profile and profile.role == 'admin')
 
 
+def _serve_data_uri_or_stored_file(data_uri, file_field):
+    """Stream raw image bytes from a stored data URI or StoredFile with private browser caching."""
+    if data_uri and data_uri.startswith('data:') and ';base64,' in data_uri:
+        header, b64_payload = data_uri.split(';base64,', 1)
+        mime_type = header[5:] or 'image/jpeg'
+        try:
+            raw_bytes = base64.b64decode(b64_payload)
+        except Exception:
+            raise Http404
+        resp = HttpResponse(raw_bytes, content_type=mime_type)
+        resp['Cache-Control'] = 'private, max-age=86400'
+        return resp
+
+    if file_field and getattr(file_field, 'name', ''):
+        stored = StoredFile.objects.filter(name=file_field.name.strip('/')).first()
+        if stored is not None:
+            resp = HttpResponse(bytes(stored.content), content_type=stored.content_type)
+            resp['Cache-Control'] = 'private, max-age=86400'
+            return resp
+    raise Http404
+
+
 def protected_media(request, path):
     """Serve uploaded files stored in the database (StoredFile model).
 
@@ -50,7 +72,37 @@ def protected_media(request, path):
         stored = StoredFile.objects.get(name=clean_path)
     except StoredFile.DoesNotExist:
         raise Http404
-    return HttpResponse(bytes(stored.content), content_type=stored.content_type)
+    resp = HttpResponse(bytes(stored.content), content_type=stored.content_type)
+    resp['Cache-Control'] = 'private, max-age=86400'
+    return resp
+
+
+@login_required
+def report_photo_view(request, report_id):
+    """On-demand photo endpoint for incident report modals (owner or admin only)."""
+    report = get_object_or_404(
+        RestroomReport.objects.only('id', 'user_id', 'photo_data', 'photo'),
+        id=report_id,
+    )
+    if not (is_admin(request.user) or report.user_id == request.user.id):
+        raise Http404
+    return _serve_data_uri_or_stored_file(report.photo_data, report.photo)
+
+
+@login_required
+def profile_id_photo_view(request, profile_id, side):
+    """On-demand front/back ID photo endpoint for verifications (owner or admin only)."""
+    if side not in ('front', 'back'):
+        raise Http404
+    fields = ('id', 'user_id', 'id_picture_data', 'id_picture') if side == 'front' else (
+        'id', 'user_id', 'id_picture_back_data', 'id_picture_back'
+    )
+    profile = get_object_or_404(UserProfile.objects.only(*fields), id=profile_id)
+    if not (is_admin(request.user) or profile.user_id == request.user.id):
+        raise Http404
+    if side == 'front':
+        return _serve_data_uri_or_stored_file(profile.id_picture_data, profile.id_picture)
+    return _serve_data_uri_or_stored_file(profile.id_picture_back_data, profile.id_picture_back)
 
 
 def parse_ocr_text(image_file):
@@ -515,7 +567,23 @@ def dashboard(request):
         return redirect('admin_dashboard')
 
     profile = getattr(request.user, 'profile', None)
-    user_reports = RestroomReport.objects.filter(user=request.user).order_by('-created_at')
+    user_reports = (
+        RestroomReport.objects.filter(user=request.user)
+        .select_related('user', 'location')
+        .defer('photo_data')
+        .annotate(
+            has_photo=Case(
+                When(
+                    (Q(photo_data__isnull=False) & ~Q(photo_data=''))
+                    | (Q(photo__isnull=False) & ~Q(photo='')),
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            )
+        )
+        .order_by('-created_at')
+    )
 
     return render(request, 'core/user_dashboard.html', {
         'reports': user_reports,
@@ -545,18 +613,36 @@ def admin_dashboard(request):
         messages.error(request, "Access denied. Administrative privileges required.")
         return redirect('dashboard')
 
-    reports = RestroomReport.objects.all().order_by('-created_at')
+    reports = (
+        RestroomReport.objects.select_related('user', 'location')
+        .defer('photo_data')
+        .annotate(
+            has_photo=Case(
+                When(
+                    (Q(photo_data__isnull=False) & ~Q(photo_data=''))
+                    | (Q(photo__isnull=False) & ~Q(photo='')),
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            )
+        )
+        .order_by('-created_at')
+    )
+    report_counts = RestroomReport.objects.aggregate(
+        total=Count('id'),
+        pending=Count('id', filter=Q(status='Pending')),
+        under_review=Count('id', filter=Q(status='Under Review')),
+        in_progress=Count('id', filter=Q(status='In Progress')),
+        resolved=Count('id', filter=Q(status='Resolved')),
+        rejected=Count('id', filter=Q(status='Rejected')),
+    )
     pending_students_count = UserProfile.objects.filter(is_verified=False).exclude(role='admin').count()
 
     stats = {
-        'total': reports.count(),
-        'pending': reports.filter(status='Pending').count(),
-        'under_review': reports.filter(status='Under Review').count(),
-        'in_progress': reports.filter(status='In Progress').count(),
-        'resolved': reports.filter(status='Resolved').count(),
-        'rejected': reports.filter(status='Rejected').count(),
+        **report_counts,
         'suspicious': SuspiciousActivityLog.objects.filter(reviewed=False).count(),
-        'pending_registrations': pending_students_count
+        'pending_registrations': pending_students_count,
     }
 
     return render(request, 'core/admin_dashboard.html', {
@@ -581,10 +667,12 @@ def security_flags_view(request):
         messages.error(request, "Access denied. Administrative privileges required.")
         return redirect('dashboard')
 
-    suspicious_logs = SuspiciousActivityLog.objects.filter(reviewed=False).select_related('user').order_by('-flagged_at')
+    suspicious_logs = list(
+        SuspiciousActivityLog.objects.filter(reviewed=False).select_related('user').order_by('-flagged_at')
+    )
     return render(request, 'core/security_flags.html', {
         'suspicious_logs': suspicious_logs,
-        'unreviewed_count': suspicious_logs.count(),
+        'unreviewed_count': len(suspicious_logs),
     })
 
 
@@ -600,10 +688,36 @@ def admin_verifications_view(request):
         return redirect('dashboard')
 
     # All unverified Student AND Teacher/Faculty registrations (no role='student' filter); admins excluded.
-    pending_students = UserProfile.objects.filter(is_verified=False).exclude(role='admin').select_related('user').order_by('-user__date_joined')
+    pending_students = list(
+        UserProfile.objects.filter(is_verified=False)
+        .exclude(role='admin')
+        .select_related('user')
+        .defer('id_picture_data', 'id_picture_back_data')
+        .annotate(
+            has_front_id=Case(
+                When(
+                    (Q(id_picture_data__isnull=False) & ~Q(id_picture_data=''))
+                    | (Q(id_picture__isnull=False) & ~Q(id_picture='')),
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
+            has_back_id=Case(
+                When(
+                    (Q(id_picture_back_data__isnull=False) & ~Q(id_picture_back_data=''))
+                    | (Q(id_picture_back__isnull=False) & ~Q(id_picture_back='')),
+                    then=Value(True),
+                ),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
+        )
+        .order_by('-user__date_joined')
+    )
     return render(request, 'core/verifications.html', {
         'pending_students': pending_students,
-        'pending_count': pending_students.count(),
+        'pending_count': len(pending_students),
     })
 
 
@@ -621,7 +735,7 @@ def verify_student(request, profile_id, action):
     if request.method != 'POST':
         return HttpResponseNotAllowed(['POST'])
 
-    target_profile = get_object_or_404(UserProfile, id=profile_id)
+    target_profile = get_object_or_404(UserProfile.objects.select_related('user'), id=profile_id)
     student_user = target_profile.user
     student_name = student_user.get_full_name() or student_user.username
     student_id_no = target_profile.student_id or 'N/A'
@@ -670,7 +784,7 @@ def update_report_status(request, report_id):
         messages.error(request, "Access Denied.")
         return redirect('dashboard')
 
-    report = get_object_or_404(RestroomReport, id=report_id)
+    report = get_object_or_404(RestroomReport.objects.select_related('user', 'location'), id=report_id)
 
     if request.method == 'POST':
         new_status = request.POST.get('status')

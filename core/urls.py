@@ -15,6 +15,8 @@ urlpatterns = [
     # 3. Incident Reporting
     path('dashboard/', views.dashboard, name='dashboard'),
     path('submit/', views.submit_report, name='submit_report'),
+    path('media-asset/report/<int:report_id>/photo/', views.report_photo_view, name='report_photo'),
+    path('media-asset/profile/<int:profile_id>/id/<str:side>/', views.profile_id_photo_view, name='profile_id_photo'),
 
     # 4. Maintenance Management & Administration
     path('admin-dashboard/', views.admin_dashboard, name='admin_dashboard'),

@@ -741,6 +741,79 @@ class UARestroomCareSystemTests(TestCase):
         )
         self.assertTrue(report.photo_url.startswith('/media/'))
 
+    def test_on_demand_photo_endpoints_and_deferred_list_views(self):
+        """List views defer base64 payloads and modals load photos on demand with owner/admin RBAC."""
+        from core.utils import compress_image_to_base64
+
+        b64 = compress_image_to_base64(create_test_image('sample.jpg'))
+        other_user = User.objects.create_user('other@ua.edu.ph', 'other@ua.edu.ph', 'Password123!')
+        other_profile = UserProfile.objects.create(
+            user=other_user,
+            role='student',
+            student_id='2024-888111',
+            id_picture_data=b64,
+            id_picture_back_data=b64,
+            is_verified=False,
+        )
+        report = RestroomReport.objects.create(
+            user=self.student_user,
+            location=self.location,
+            category='Plumbing',
+            description='Slow drain',
+            photo_data=b64,
+        )
+
+        # Report owner sees deferred dashboard link and can fetch own report photo
+        self.client.login(username='student_john', password='Password123!')
+        user_dash = self.client.get(reverse('dashboard'))
+        self.assertEqual(user_dash.status_code, 200)
+        self.assertContains(user_dash, reverse('report_photo', args=[report.id]))
+        self.assertNotContains(user_dash, 'data:image/jpeg;base64,')
+
+        own_photo = self.client.get(reverse('report_photo', args=[report.id]))
+        self.assertEqual(own_photo.status_code, 200)
+        self.assertEqual(own_photo['Content-Type'], 'image/jpeg')
+        self.assertIn('max-age=86400', own_photo['Cache-Control'])
+
+        # Student cannot access another user's ID photo
+        self.assertEqual(
+            self.client.get(reverse('profile_id_photo', args=[other_profile.id, 'front'])).status_code,
+            404,
+        )
+        self.client.logout()
+
+        # Admin dashboard & verifications defer base64 payloads and serve on-demand photos cleanly
+        self.client.login(username='admin_boss', password='Password123!')
+        for i in range(5):
+            RestroomReport.objects.create(
+                user=self.student_user,
+                location=self.location,
+                category='Supplies',
+                description=f'Item {i}',
+                photo_data=b64,
+            )
+        with self.assertNumQueries(6):
+            admin_dash = self.client.get(reverse('admin_dashboard'))
+        self.assertEqual(admin_dash.status_code, 200)
+        self.assertContains(admin_dash, reverse('report_photo', args=[report.id]))
+        self.assertNotContains(admin_dash, 'data:image/jpeg;base64,')
+
+        admin_photo = self.client.get(reverse('report_photo', args=[report.id]))
+        self.assertEqual(admin_photo.status_code, 200)
+        self.assertEqual(admin_photo['Content-Type'], 'image/jpeg')
+
+        verif_page = self.client.get(reverse('admin_verifications'))
+        self.assertEqual(verif_page.status_code, 200)
+        self.assertContains(verif_page, reverse('profile_id_photo', args=[other_profile.id, 'front']))
+        self.assertContains(verif_page, reverse('profile_id_photo', args=[other_profile.id, 'back']))
+        self.assertNotContains(verif_page, 'data:image/jpeg;base64,')
+
+        for side in ('front', 'back'):
+            id_resp = self.client.get(reverse('profile_id_photo', args=[other_profile.id, side]))
+            self.assertEqual(id_resp.status_code, 200)
+            self.assertEqual(id_resp['Content-Type'], 'image/jpeg')
+            self.assertIn('max-age=86400', id_resp['Cache-Control'])
+
 
 class FacultyRegistrationTests(TestCase):
     """Unified Student / Teacher-Faculty registration, verification and ID login."""
