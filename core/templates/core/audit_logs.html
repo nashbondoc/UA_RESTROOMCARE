@@ -2,10 +2,202 @@
 {% load static %}
 {% block title %}System Audit Trail — UA RESTROOMCARE{% endblock %}
 
+{% block extra_head %}
+<style>
+    /* Tactile Institutional Transitions (Clean Slate / Navy Palette) */
+    .audit-back-btn {
+        background: #ffffff !important;
+        background-image: none !important;
+        border: 1px solid #cbd5e1 !important;
+        color: #1e3a8a !important;
+        border-radius: 8px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05) !important;
+        transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1) !important;
+    }
+    .audit-back-btn:hover {
+        background: #f8fafc !important;
+        border-color: #1e3a8a !important;
+        color: #172554 !important;
+        transform: translateY(-2px) !important;
+        box-shadow: 0 8px 18px -10px rgba(30, 58, 138, 0.28) !important;
+    }
+    .audit-back-btn:active {
+        transform: scale(0.97) !important;
+    }
+
+    .audit-search-btn {
+        transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1) !important;
+    }
+    .audit-search-btn:hover {
+        transform: translateY(-2px) !important;
+        box-shadow: 0 8px 18px -8px rgba(30, 58, 138, 0.45) !important;
+    }
+    .audit-search-btn:active {
+        transform: scale(0.97) !important;
+    }
+
+    /* Role Filter Button Bar */
+    .audit-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.85rem 1.25rem;
+        margin-bottom: 1rem;
+    }
+    .role-filter-group {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+    }
+    .role-filter-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.48rem 0.95rem;
+        border-radius: 8px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #334155;
+        font-size: 0.82rem;
+        font-weight: 600;
+        line-height: 1.2;
+        cursor: pointer;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+        transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .role-filter-btn:hover {
+        transform: translateY(-2px);
+        background: #f8fafc;
+        border-color: #94a3b8;
+        color: #1e3a8a;
+        box-shadow: 0 8px 18px -10px rgba(30, 58, 138, 0.24);
+    }
+    .role-filter-btn:active {
+        transform: scale(0.97);
+    }
+    .role-filter-btn:focus-visible {
+        outline: 2px solid #1e3a8a;
+        outline-offset: 2px;
+    }
+    .role-filter-btn.is-active {
+        background: #1e3a8a;
+        border-color: #1e3a8a;
+        color: #ffffff;
+        box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.16), 0 8px 16px -10px rgba(30, 58, 138, 0.45);
+    }
+    .role-filter-btn.is-active:hover {
+        background: #172554;
+        border-color: #172554;
+        color: #ffffff;
+    }
+
+    .role-pill-count {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 1.4rem;
+        padding: 0.12rem 0.45rem;
+        border-radius: 999px;
+        font-size: 0.7rem;
+        font-weight: 700;
+        background: #f1f5f9;
+        color: #334155;
+        border: 1px solid #e2e8f0;
+        transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .role-filter-btn.is-active .role-pill-count {
+        background: rgba(255, 255, 255, 0.22);
+        border-color: rgba(255, 255, 255, 0.28);
+        color: #ffffff;
+    }
+
+    @keyframes countPop {
+        0% { transform: scale(1); }
+        45% { transform: scale(1.14); }
+        100% { transform: scale(1); }
+    }
+    .role-pill-count.is-pulsing {
+        animation: countPop 0.28s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    /* Role Group Section Divider Rows */
+    .table > tbody > tr.audit-section-row > td {
+        padding: 0.58rem 0.9rem !important;
+        background-color: #f8fafc !important;
+        border-top: 1px solid #e2e8f0 !important;
+        border-bottom: 1px solid #e2e8f0 !important;
+    }
+    .table > tbody > tr.audit-section-row:hover > td {
+        background-color: #f8fafc !important;
+    }
+    .table > tbody > tr.audit-section-row.section-admin > td {
+        border-left: 3.5px solid #1e3a8a !important;
+    }
+    .table > tbody > tr.audit-section-row.section-faculty > td {
+        border-left: 3.5px solid #334155 !important;
+    }
+    .table > tbody > tr.audit-section-row.section-student > td {
+        border-left: 3.5px solid #64748b !important;
+    }
+    .table > tbody > tr.audit-section-row.section-other > td {
+        border-left: 3.5px solid #94a3b8 !important;
+    }
+    .audit-section-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 0.5rem;
+    }
+    .audit-section-title {
+        font-size: 0.72rem;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #0f172a;
+    }
+    .audit-section-count {
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 0.18rem 0.55rem;
+        border-radius: 999px;
+        background: #e2e8f0;
+        color: #1e3a8a;
+        border: 1px solid #cbd5e1;
+    }
+
+    /* Smooth Row Fade-In Animation */
+    @keyframes auditRowFadeIn {
+        from {
+            opacity: 0;
+            transform: translateY(4px);
+        }
+        to {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
+    .audit-log-row.row-fade-in {
+        animation: auditRowFadeIn 0.26s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+
+    .audit-search-form {
+        max-width: 380px;
+        width: 100%;
+    }
+    @media (max-width: 767.98px) {
+        .audit-search-form {
+            max-width: 100%;
+        }
+    }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
     <div class="d-flex align-items-center gap-3">
-        <a href="{% url 'admin_dashboard' %}" class="btn btn-teal-secondary btn-sm p-2" title="Back to Control Center">
+        <a href="{% url 'admin_dashboard' %}" class="btn audit-back-btn btn-sm p-2" title="Back to Control Center">
             <i class="bi bi-arrow-left fs-5"></i>
         </a>
         <div>
@@ -13,18 +205,37 @@
             <p class="small mb-0 text-muted">Authentication, incident reporting, dual identity verification, and status logs</p>
         </div>
     </div>
-    
 </div>
 
-<!-- Search / Filter Form -->
-<div class="d-flex justify-content-end mb-3">
-    <form method="get" class="d-flex gap-2" style="max-width: 360px; width: 100%;">
-        <input type="text" name="q" class="form-control form-control-water py-1.5" placeholder="Filter by action, actor, details..." value="{{ search_query|default:'' }}">
-        <button type="submit" class="btn btn-blue-signin btn-sm px-3">
+<!-- Role Filter Switcher & Persistent Search Bar -->
+<div class="audit-toolbar">
+    <div class="role-filter-group" id="auditRoleFilterBar" role="tablist" aria-label="Filter Audit Logs by Role">
+        <button type="button" class="role-filter-btn is-active" data-role-filter="all" aria-pressed="true">
+            <span>All Logs</span>
+            <span class="role-pill-count" id="countAll">{{ logs|length }}</span>
+        </button>
+        <button type="button" class="role-filter-btn" data-role-filter="admin" aria-pressed="false">
+            <span>Admin</span>
+            <span class="role-pill-count" id="countAdmin">0</span>
+        </button>
+        <button type="button" class="role-filter-btn" data-role-filter="faculty" aria-pressed="false">
+            <span>Faculty</span>
+            <span class="role-pill-count" id="countFaculty">0</span>
+        </button>
+        <button type="button" class="role-filter-btn" data-role-filter="student" aria-pressed="false">
+            <span>Students</span>
+            <span class="role-pill-count" id="countStudent">0</span>
+        </button>
+    </div>
+
+    <!-- Persistent Search / Filter Form -->
+    <form method="get" class="d-flex gap-2 audit-search-form" id="auditSearchForm">
+        <input type="text" name="q" id="auditSearchInput" class="form-control form-control-water py-1.5" placeholder="Filter by action, actor, details..." value="{{ search_query|default:'' }}">
+        <button type="submit" class="btn btn-blue-signin audit-search-btn btn-sm px-3" title="Search Audit Logs">
             <i class="bi bi-search"></i>
         </button>
         {% if search_query %}
-            <a href="{% url 'audit_logs' %}" class="btn btn-outline-secondary btn-sm py-1.5 px-2">Clear</a>
+            <a href="{% url 'audit_logs' %}" class="btn btn-outline-secondary btn-sm py-1.5 px-2 audit-search-btn">Clear</a>
         {% endif %}
     </form>
 </div>
@@ -41,9 +252,12 @@
                     <th class="py-2.5 text-uppercase small text-muted">IP Address</th>
                 </tr>
             </thead>
-            <tbody>
+            <tbody id="auditLogsBody">
                 {% for log in logs %}
-                <tr style="border-bottom: 1px solid var(--card-border);">
+                <tr class="audit-log-row"
+                    data-role="{{ log.logged_role|lower }}"
+                    data-search="{{ log.logged_username }} {{ log.logged_role }} {{ log.action }} {{ log.clean_details|default:'' }} {{ log.ip_address|default:'' }}"
+                    style="border-bottom: 1px solid var(--card-border);">
                     <td class="small text-muted" style="white-space: nowrap;">
                         {{ log.timestamp|date:"Y-m-d H:i:s" }}
                     </td>
@@ -51,7 +265,7 @@
                         <div class="fw-semibold text-dark">
 {{ log.logged_username }}
                         </div>
-                        <span class="badge text-bg-light border text-uppercase" style="font-size: 0.65rem;">{{ log.logged_role }}</span>
+                        <span class="badge text-bg-light border text-uppercase" style="font-size: 0.65rem;">{% if log.logged_role == 'professor' %}Faculty{% else %}{{ log.logged_role }}{% endif %}</span>
                     </td>
                     <td>
                         {% if "Failed" in log.action or "Blocked" in log.action or "Unauthorized" in log.action or "Rejected" in log.action or "Violation" in log.action %}
@@ -94,8 +308,217 @@
                     </td>
                 </tr>
                 {% endfor %}
+                <tr id="auditEmptyFilterRow" class="d-none">
+                    <td colspan="5" class="text-center py-5 text-muted" id="auditEmptyFilterText">
+                        No audit records match the selected role and search filter.
+                    </td>
+                </tr>
             </tbody>
         </table>
     </div>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const tbody = document.getElementById('auditLogsBody');
+    const rows = Array.from(document.querySelectorAll('#auditLogsBody tr.audit-log-row'));
+    const roleButtons = Array.from(document.querySelectorAll('#auditRoleFilterBar .role-filter-btn'));
+    const searchInput = document.getElementById('auditSearchInput');
+    const emptyFilterRow = document.getElementById('auditEmptyFilterRow');
+    const emptyFilterText = document.getElementById('auditEmptyFilterText');
+
+    const countEls = {
+        all: document.getElementById('countAll'),
+        admin: document.getElementById('countAdmin'),
+        faculty: document.getElementById('countFaculty'),
+        student: document.getElementById('countStudent'),
+    };
+
+    if (!tbody) return;
+
+    function normalizeRole(rawRole) {
+        const r = String(rawRole || '').trim().toLowerCase();
+        if (r === 'admin' || r === 'administrator' || r === 'staff' || r === 'superuser') return 'admin';
+        if (r === 'professor' || r === 'faculty' || r === 'teacher') return 'faculty';
+        if (r === 'student') return 'student';
+        return 'other';
+    }
+
+    rows.forEach((row, index) => {
+        row.dataset.origIndex = String(index);
+        row.dataset.roleBucket = normalizeRole(row.dataset.role);
+        row.dataset.searchLower = (row.dataset.search || '').toLowerCase();
+    });
+
+    function createSectionRow(sectionClass, titleText, countId) {
+        const tr = document.createElement('tr');
+        tr.className = `audit-section-row ${sectionClass}`;
+        tr.innerHTML = `
+            <td colspan="5">
+                <div class="audit-section-inner">
+                    <span class="audit-section-title">${titleText}</span>
+                    <span class="audit-section-count" id="${countId}">0</span>
+                </div>
+            </td>
+        `;
+        return tr;
+    }
+
+    const sectionHeaders = {
+        admin: createSectionRow('section-admin', 'Admin Logs', 'sectionCountAdmin'),
+        faculty: createSectionRow('section-faculty', 'Faculty Logs', 'sectionCountFaculty'),
+        student: createSectionRow('section-student', 'Student Logs', 'sectionCountStudent'),
+        other: createSectionRow('section-other', 'Unregistered / System Logs', 'sectionCountOther'),
+    };
+
+    const STORAGE_KEY = 'ua_audit_active_role';
+    const savedRole = sessionStorage.getItem(STORAGE_KEY);
+    let activeRole = ['all', 'admin', 'faculty', 'student'].includes(savedRole) ? savedRole : 'all';
+
+    function setCountWithPulse(el, newVal, animate) {
+        if (!el) return;
+        const nextText = String(newVal);
+        const changed = el.textContent !== nextText;
+        el.textContent = nextText;
+        if (animate && changed) {
+            el.classList.remove('is-pulsing');
+            void el.offsetWidth;
+            el.classList.add('is-pulsing');
+        }
+    }
+
+    function roleLabel(key) {
+        if (key === 'admin') return 'Admin';
+        if (key === 'faculty') return 'Faculty';
+        if (key === 'student') return 'Students';
+        return 'All Logs';
+    }
+
+    function renderAuditTable(animate) {
+        const query = searchInput ? searchInput.value.trim().toLowerCase() : '';
+
+        // Step 1: filter rows by live search query (keeping newest-first order)
+        const searchMatched = rows.filter(row => {
+            if (!query) return true;
+            return row.dataset.searchLower.includes(query);
+        });
+
+        const buckets = { admin: [], faculty: [], student: [], other: [] };
+        searchMatched.forEach(row => {
+            buckets[row.dataset.roleBucket].push(row);
+        });
+
+        // Update live count pills on all 4 buttons
+        setCountWithPulse(countEls.all, searchMatched.length, animate);
+        setCountWithPulse(countEls.admin, buckets.admin.length, animate);
+        setCountWithPulse(countEls.faculty, buckets.faculty.length, animate);
+        setCountWithPulse(countEls.student, buckets.student.length, animate);
+
+        // Update active button state
+        roleButtons.forEach(btn => {
+            const isMatch = btn.dataset.roleFilter === activeRole;
+            btn.classList.toggle('is-active', isMatch);
+            btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+        });
+
+        if (rows.length === 0) return;
+
+        // Step 2: build ordered DOM fragment
+        const frag = document.createDocumentFragment();
+        const shownSet = new Set();
+        let animIdx = 0;
+
+        function appendRows(list) {
+            list.forEach(row => {
+                row.classList.remove('row-fade-in');
+                row.classList.remove('d-none');
+                if (animate) {
+                    row.style.animationDelay = Math.min(animIdx * 16, 160) + 'ms';
+                    row.classList.add('row-fade-in');
+                    animIdx += 1;
+                }
+                shownSet.add(row);
+                frag.appendChild(row);
+            });
+        }
+
+        const bucketOrder = ['admin', 'faculty', 'student', 'other'];
+        const countIdMap = {
+            admin: 'sectionCountAdmin',
+            faculty: 'sectionCountFaculty',
+            student: 'sectionCountStudent',
+            other: 'sectionCountOther',
+        };
+
+        if (activeRole === 'all') {
+            bucketOrder.forEach(key => {
+                const header = sectionHeaders[key];
+                const list = buckets[key];
+                header.classList.toggle('d-none', list.length === 0);
+                const badge = header.querySelector('#' + countIdMap[key]);
+                if (badge) badge.textContent = `${list.length} ${list.length === 1 ? 'record' : 'records'}`;
+                frag.appendChild(header);
+                appendRows(list);
+            });
+        } else {
+            // Hide section dividers when viewing a single role tab cleanly
+            bucketOrder.forEach(key => {
+                sectionHeaders[key].classList.add('d-none');
+                frag.appendChild(sectionHeaders[key]);
+            });
+            appendRows(buckets[activeRole] || []);
+        }
+
+        // Keep non-matching rows hidden in DOM so switching tabs/clearing search restores them instantaneously
+        rows.forEach(row => {
+            if (!shownSet.has(row)) {
+                row.classList.remove('row-fade-in');
+                row.classList.add('d-none');
+                frag.appendChild(row);
+            }
+        });
+
+        if (emptyFilterRow) {
+            if (shownSet.size === 0) {
+                emptyFilterRow.classList.remove('d-none');
+                if (emptyFilterText) {
+                    emptyFilterText.textContent = query
+                        ? `No ${roleLabel(activeRole).toLowerCase()} records match "${searchInput.value.trim()}".`
+                        : `No audit records found for ${roleLabel(activeRole)}.`;
+                }
+            } else {
+                emptyFilterRow.classList.add('d-none');
+            }
+            frag.appendChild(emptyFilterRow);
+        }
+
+        tbody.appendChild(frag);
+    }
+
+    roleButtons.forEach(btn => {
+        btn.addEventListener('click', function () {
+            activeRole = btn.dataset.roleFilter || 'all';
+            try { sessionStorage.setItem(STORAGE_KEY, activeRole); } catch (e) {}
+            const pill = btn.querySelector('.role-pill-count');
+            if (pill) {
+                pill.classList.remove('is-pulsing');
+                void pill.offsetWidth;
+                pill.classList.add('is-pulsing');
+            }
+            renderAuditTable(true);
+        });
+    });
+
+    if (searchInput) {
+        searchInput.addEventListener('input', function () {
+            renderAuditTable(true);
+        });
+    }
+
+    // Initial render
+    renderAuditTable(false);
+});
+</script>
 {% endblock %}
