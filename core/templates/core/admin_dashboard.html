@@ -157,6 +157,155 @@
         background-position: right 0.65rem center !important;
         background-size: 12px 12px !important;
     }
+
+    /* Quick-Filter Pill Bar (Institutional Slate / Navy) */
+    .queue-filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+        padding-bottom: 0.9rem;
+        margin-bottom: 0.75rem;
+        border-bottom: 1px solid #e2e8f0;
+    }
+    .queue-filter-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.45rem;
+        padding: 0.42rem 0.9rem;
+        border-radius: 999px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #334155;
+        font-size: 0.8rem;
+        font-weight: 600;
+        line-height: 1.2;
+        cursor: pointer;
+        transition: background-color 0.2s ease, border-color 0.2s ease, color 0.2s ease, transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .queue-filter-pill:hover {
+        background: #f8fafc;
+        border-color: #94a3b8;
+        color: #1e3a8a;
+        transform: translateY(-1px);
+    }
+    .queue-filter-pill:active {
+        transform: scale(0.98);
+    }
+    .queue-filter-pill.is-active {
+        background: #1e3a8a;
+        border-color: #1e3a8a;
+        color: #ffffff;
+    }
+    .queue-filter-pill .pill-count {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 1.35rem;
+        padding: 0.1rem 0.42rem;
+        border-radius: 999px;
+        font-size: 0.7rem;
+        font-weight: 700;
+        background: #f1f5f9;
+        color: #334155;
+    }
+    .queue-filter-pill.is-active .pill-count {
+        background: rgba(255, 255, 255, 0.22);
+        color: #ffffff;
+    }
+    .queue-filter-pill[data-tier-filter="urgent"] .pill-count {
+        background: #ffe4e6;
+        color: #9f1239;
+    }
+    .queue-filter-pill[data-tier-filter="urgent"].is-active .pill-count {
+        background: rgba(255, 255, 255, 0.22);
+        color: #ffffff;
+    }
+
+    /* Three-Tier Table Section Divider Header Rows */
+    .table > tbody > tr.tier-header-row > td {
+        padding: 0.6rem 0.9rem !important;
+        border-top: 1px solid #e2e8f0 !important;
+        border-bottom: 1px solid #e2e8f0 !important;
+    }
+    .table > tbody > tr.tier-header-row:hover > td {
+        background-color: inherit !important;
+    }
+    .table > tbody > tr.tier-header-row.tier-urgent > td {
+        background-color: #fff5f6 !important;
+        border-left: 3.5px solid #be123c !important;
+    }
+    .table > tbody > tr.tier-header-row.tier-normal > td {
+        background-color: #f8fafc !important;
+        border-left: 3.5px solid #1e3a8a !important;
+    }
+    .table > tbody > tr.tier-header-row.tier-resolved > td {
+        background-color: #f8fafc !important;
+        border-left: 3.5px solid #059669 !important;
+    }
+    .tier-header-inner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+    }
+    .tier-title-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.55rem;
+        flex-wrap: wrap;
+    }
+    .tier-title-text {
+        font-size: 0.72rem;
+        font-weight: 800;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: #0f172a;
+    }
+    .tier-badge-urgent {
+        background: #ffe4e6;
+        color: #9f1239;
+        border: 1px solid #fecdd3;
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 0.2rem 0.55rem;
+        border-radius: 999px;
+    }
+    .tier-badge-normal {
+        background: #e2e8f0;
+        color: #1e3a8a;
+        border: 1px solid #cbd5e1;
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 0.2rem 0.55rem;
+        border-radius: 999px;
+    }
+    .tier-badge-resolved {
+        background: #ecfdf5;
+        color: #047857;
+        border: 1px solid #a7f3d0;
+        font-size: 0.68rem;
+        font-weight: 700;
+        padding: 0.2rem 0.55rem;
+        border-radius: 999px;
+    }
+    .tier-toggle-btn {
+        padding: 0.22rem 0.65rem;
+        font-size: 0.74rem;
+        font-weight: 600;
+        border-radius: 6px;
+        border: 1px solid #cbd5e1;
+        background: #ffffff;
+        color: #334155;
+        cursor: pointer;
+        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    .tier-toggle-btn:hover {
+        background: #f1f5f9;
+        border-color: #94a3b8;
+        color: #0f172a;
+    }
 </style>
 {% endblock %}
 
@@ -256,6 +405,26 @@
         </span>
     </div>
 
+    <!-- Dedicated Quick-Filter Pill Bar -->
+    <div class="queue-filter-bar" id="queueFilterBar" role="tablist" aria-label="Incident Queue Priority & Resolution Filters">
+        <button type="button" class="queue-filter-pill is-active" data-tier-filter="all" aria-pressed="true">
+            <span>All Reports</span>
+            <span class="pill-count" id="pillCountAll">{{ stats.total }}</span>
+        </button>
+        <button type="button" class="queue-filter-pill" data-tier-filter="active" aria-pressed="false">
+            <span>Active Queue (Urgent + Normal)</span>
+            <span class="pill-count" id="pillCountActive">0</span>
+        </button>
+        <button type="button" class="queue-filter-pill" data-tier-filter="urgent" aria-pressed="false">
+            <span>Urgent Only</span>
+            <span class="pill-count" id="pillCountUrgent">0</span>
+        </button>
+        <button type="button" class="queue-filter-pill" data-tier-filter="resolved" aria-pressed="false">
+            <span>Resolved Archive</span>
+            <span class="pill-count" id="pillCountResolved">{{ stats.resolved }}</span>
+        </button>
+    </div>
+
     <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
             <thead>
@@ -272,6 +441,7 @@
                 {% for report in reports %}
                 <tr class="incident-row"
                     data-status="{{ report.status }}"
+                    data-urgent="{% if report.is_urgent %}true{% else %}false{% endif %}"
                     data-location="{{ report.location.building }} — Flr {{ report.location.floor }} ({{ report.location.room_number }})"
                     data-category="{{ report.get_category_display }}"
                     data-reporter="{{ report.user.email|default:report.user.username }}"
@@ -410,6 +580,8 @@
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     const kpiCards = Array.from(document.querySelectorAll('#kpiMetricsGrid .kpi-card'));
+    const tierPills = Array.from(document.querySelectorAll('#queueFilterBar .queue-filter-pill'));
+    const tbody = document.getElementById('incidentQueueBody');
     const rows = Array.from(document.querySelectorAll('#incidentQueueBody tr.incident-row'));
     const emptyFilterRow = document.getElementById('emptyFilterRow');
     const emptyFilterText = document.getElementById('emptyFilterText');
@@ -421,15 +593,76 @@ document.addEventListener('DOMContentLoaded', function () {
     const resetBtn = document.getElementById('kpiResetFilterBtn');
     const collapseBtn = document.getElementById('kpiCollapseBtn');
 
-    if (!statsPanel || !statsBody) return;
+    if (!statsPanel || !statsBody || !tbody) return;
+
+    // Preserve exact server-rendered newest-first order
+    rows.forEach((row, index) => { row.dataset.origIndex = String(index); });
+
+    const isResolvedRow = row => row.dataset.status === 'Resolved';
+    const isUrgentActiveRow = row =>
+        !isResolvedRow(row) && row.dataset.status !== 'Rejected' && row.dataset.urgent === 'true';
+    const isNormalActiveRow = row =>
+        !isResolvedRow(row) && !isUrgentActiveRow(row);
 
     const totalReports = rows.length;
-    const resolvedTotal = rows.filter(r => r.dataset.status === 'Resolved').length;
+    const resolvedTotal = rows.filter(isResolvedRow).length;
+    const urgentActiveTotal = rows.filter(isUrgentActiveRow).length;
+    const normalActiveTotal = rows.filter(isNormalActiveRow).length;
+    const activeTotal = urgentActiveTotal + normalActiveTotal;
+
+    const pillCountAll = document.getElementById('pillCountAll');
+    const pillCountActive = document.getElementById('pillCountActive');
+    const pillCountUrgent = document.getElementById('pillCountUrgent');
+    const pillCountResolved = document.getElementById('pillCountResolved');
+    if (pillCountAll) pillCountAll.textContent = String(totalReports);
+    if (pillCountActive) pillCountActive.textContent = String(activeTotal);
+    if (pillCountUrgent) pillCountUrgent.textContent = String(urgentActiveTotal);
+    if (pillCountResolved) pillCountResolved.textContent = String(resolvedTotal);
+
     const suspiciousCount = parseInt(statsPanel.dataset.suspiciousCount || '0', 10);
     const pendingRegCount = parseInt(statsPanel.dataset.pendingRegCount || '0', 10);
     const securityUrl = statsPanel.dataset.securityUrl || '/control-center/security-flags/';
 
-    let activeFilter = 'all';
+    // Create the 3 institutional section header rows
+    function createTierHeaderRow(tierClass, titleText, badgeClass, countId, extraHtml) {
+        const tr = document.createElement('tr');
+        tr.className = `tier-header-row ${tierClass}`;
+        tr.innerHTML = `
+            <td colspan="6">
+                <div class="tier-header-inner">
+                    <div class="tier-title-group">
+                        <span class="tier-title-text">${titleText}</span>
+                        <span class="${badgeClass}" id="${countId}">0</span>
+                    </div>
+                    ${extraHtml || ''}
+                </div>
+            </td>
+        `;
+        return tr;
+    }
+
+    const tierUrgentHeader = createTierHeaderRow(
+        'tier-urgent',
+        'URGENT PRIORITY INCIDENTS',
+        'tier-badge-urgent',
+        'tierUrgentCount'
+    );
+    const tierNormalHeader = createTierHeaderRow(
+        'tier-normal',
+        'STANDARD / NORMAL INCIDENTS',
+        'tier-badge-normal',
+        'tierNormalCount'
+    );
+    const tierResolvedHeader = createTierHeaderRow(
+        'tier-resolved',
+        'RESOLVED / COMPLETED INCIDENTS',
+        'tier-badge-resolved',
+        'tierResolvedCount',
+        '<button type="button" class="tier-toggle-btn" id="toggleResolvedTierBtn" aria-expanded="true">Hide Resolved</button>'
+    );
+
+    let resolvedCollapsed = false;
+    let currentFilter = 'all';
     let swapTimer = null;
 
     function escapeHtml(str) {
@@ -483,12 +716,20 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
+    function filterDisplayLabel(filterKey) {
+        if (filterKey === 'all') return 'All Reports';
+        if (filterKey === 'active') return 'Active Queue (Urgent + Normal)';
+        if (filterKey === 'urgent') return 'Urgent Priority';
+        if (filterKey === 'resolved' || filterKey === 'Resolved') return 'Resolved';
+        return filterKey;
+    }
+
     function buildReportStatsHtml(filterKey, matching) {
         const count = matching.length;
         const sharePct = totalReports > 0 ? Math.round((count / totalReports) * 100) : 0;
         const resolutionRate = totalReports > 0 ? Math.round((resolvedTotal / totalReports) * 100) : 0;
-        const showResRate = filterKey === 'all' || filterKey === 'Resolved';
-        const label = filterKey === 'all' ? 'All Reports' : filterKey;
+        const showResRate = filterKey === 'all' || filterKey === 'Resolved' || filterKey === 'resolved';
+        const label = filterDisplayLabel(filterKey);
 
         const topLocations = tallyTop(matching, 'location', 3);
         const topCategories = tallyTop(matching, 'category', 4);
@@ -585,49 +826,167 @@ document.addEventListener('DOMContentLoaded', function () {
         `;
     }
 
-    function applyFilter(filterKey, animateSwap) {
-        activeFilter = filterKey;
+    function updateResolvedToggleVisual(resolvedCount) {
+        const btn = tierResolvedHeader.querySelector('#toggleResolvedTierBtn');
+        if (!btn) return;
+        btn.textContent = resolvedCollapsed ? `Show Resolved (${resolvedCount})` : 'Hide Resolved';
+        btn.setAttribute('aria-expanded', resolvedCollapsed ? 'false' : 'true');
+    }
 
-        kpiCards.forEach(card => {
-            const isMatch = card.dataset.kpiFilter === filterKey;
-            card.classList.toggle('is-active', isMatch);
-            card.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
-        });
+    function syncTiersAndRows(filterKey, animateSwap) {
+        if (rows.length === 0) return [];
 
-        // Filter incident table rows smoothly (Security Flags keeps all rows visible)
-        const matchingRows = [];
-        rows.forEach((row, idx) => {
-            const show = (filterKey === 'all' || filterKey === 'security') || (row.dataset.status === filterKey);
-            row.classList.remove('row-animate-in');
-            if (show) {
-                row.classList.remove('d-none');
-                matchingRows.push(row);
-                if (animateSwap) {
-                    void row.offsetWidth;
-                    row.style.animationDelay = Math.min(idx * 18, 180) + 'ms';
-                    row.classList.add('row-animate-in');
+        const isStatusFilter = ['Pending', 'Under Review', 'In Progress', 'Resolved'].includes(filterKey);
+        const isResolvedOnly = filterKey === 'Resolved' || filterKey === 'resolved';
+        const isActiveOnly = filterKey === 'active';
+        const isUrgentOnly = filterKey === 'urgent';
+
+        // Partition matching rows into 3 tiers while preserving newest-first order
+        const urgentRows = [];
+        const normalRows = [];
+        const resolvedRows = [];
+
+        rows.forEach(row => {
+            let matches = false;
+            if (filterKey === 'all' || filterKey === 'security') {
+                matches = true;
+            } else if (isActiveOnly) {
+                matches = !isResolvedRow(row);
+            } else if (isUrgentOnly) {
+                matches = isUrgentActiveRow(row);
+            } else if (isResolvedOnly) {
+                matches = isResolvedRow(row);
+            } else if (isStatusFilter) {
+                matches = row.dataset.status === filterKey;
+            }
+
+            if (matches) {
+                if (isResolvedRow(row)) {
+                    resolvedRows.push(row);
+                } else if (isUrgentActiveRow(row)) {
+                    urgentRows.push(row);
+                } else {
+                    normalRows.push(row);
                 }
-            } else {
-                row.classList.add('d-none');
             }
         });
 
-        if (emptyFilterRow && rows.length > 0) {
+        // Reorder tbody cleanly: Tier 1 -> Tier 2 -> Tier 3 -> hidden rows -> emptyFilterRow
+        const frag = document.createDocumentFragment();
+        let animIdx = 0;
+
+        function appendTier(headerRow, countElId, badgeText, tierRows, collapsed) {
+            const showHeader = tierRows.length > 0;
+            headerRow.classList.toggle('d-none', !showHeader);
+            const badge = headerRow.querySelector('#' + countElId);
+            if (badge) badge.textContent = badgeText;
+            frag.appendChild(headerRow);
+
+            tierRows.forEach(row => {
+                row.classList.remove('row-animate-in');
+                if (collapsed) {
+                    row.classList.add('d-none');
+                } else {
+                    row.classList.remove('d-none');
+                    if (animateSwap) {
+                        row.style.animationDelay = Math.min(animIdx * 18, 180) + 'ms';
+                        row.classList.add('row-animate-in');
+                        animIdx += 1;
+                    }
+                }
+                frag.appendChild(row);
+            });
+        }
+
+        appendTier(
+            tierUrgentHeader,
+            'tierUrgentCount',
+            `${urgentRows.length} Active Urgent`,
+            urgentRows,
+            false
+        );
+        appendTier(
+            tierNormalHeader,
+            'tierNormalCount',
+            `${normalRows.length} Active Normal`,
+            normalRows,
+            false
+        );
+        appendTier(
+            tierResolvedHeader,
+            'tierResolvedCount',
+            `${resolvedRows.length} Completed`,
+            resolvedRows,
+            resolvedCollapsed
+        );
+        updateResolvedToggleVisual(resolvedRows.length);
+
+        const shownSet = new Set([...urgentRows, ...normalRows, ...resolvedRows]);
+        rows.forEach(row => {
+            if (!shownSet.has(row)) {
+                row.classList.remove('row-animate-in');
+                row.classList.add('d-none');
+                frag.appendChild(row);
+            }
+        });
+
+        if (emptyFilterRow) {
+            frag.appendChild(emptyFilterRow);
+        }
+        tbody.appendChild(frag);
+
+        const matchingRows = [...urgentRows, ...normalRows, ...resolvedRows];
+
+        if (emptyFilterRow) {
             if (matchingRows.length === 0) {
                 emptyFilterRow.classList.remove('d-none');
                 if (emptyFilterText) {
-                    emptyFilterText.textContent = `No reports currently have status "${filterKey}".`;
+                    emptyFilterText.textContent = `No reports currently match "${filterDisplayLabel(filterKey)}".`;
                 }
             } else {
                 emptyFilterRow.classList.add('d-none');
             }
         }
 
+        return matchingRows;
+    }
+
+    function applyFilter(filterKey, animateSwap) {
+        currentFilter = filterKey;
+
+        // Auto-expand resolved section when user explicitly chooses Resolved KPI or Resolved Archive
+        if (filterKey === 'Resolved' || filterKey === 'resolved') {
+            resolvedCollapsed = false;
+        }
+
+        // Sync top 6 KPI cards active state
+        const normalizedKpi = filterKey === 'resolved' ? 'Resolved' : filterKey;
+        kpiCards.forEach(card => {
+            const isMatch = card.dataset.kpiFilter === normalizedKpi;
+            card.classList.toggle('is-active', isMatch);
+            card.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+        });
+
+        // Sync 4 quick-filter pills active state
+        let activePillKey = '';
+        if (filterKey === 'all' || filterKey === 'security') activePillKey = 'all';
+        else if (filterKey === 'active') activePillKey = 'active';
+        else if (filterKey === 'urgent') activePillKey = 'urgent';
+        else if (filterKey === 'Resolved' || filterKey === 'resolved') activePillKey = 'resolved';
+
+        tierPills.forEach(pill => {
+            const isMatch = pill.dataset.tierFilter === activePillKey;
+            pill.classList.toggle('is-active', isMatch);
+            pill.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+        });
+
+        const matchingRows = syncTiersAndRows(filterKey, animateSwap);
+
         if (queueBadge) {
             if (filterKey === 'all' || filterKey === 'security') {
                 queueBadge.textContent = `${totalReports} Total Reports`;
             } else {
-                queueBadge.textContent = `${matchingRows.length} ${filterKey} of ${totalReports} Reports`;
+                queueBadge.textContent = `${matchingRows.length} ${filterDisplayLabel(filterKey)} of ${totalReports} Reports`;
             }
         }
 
@@ -650,11 +1009,11 @@ document.addEventListener('DOMContentLoaded', function () {
                 statsSubheading.textContent = 'Unreviewed security alerts and verification queue overview';
                 statsBody.innerHTML = buildSecurityStatsHtml();
             } else {
-                const headingPrefix = filterKey === 'all' ? 'All Incidents' : filterKey;
+                const headingPrefix = filterKey === 'all' ? 'All Incidents' : filterDisplayLabel(filterKey);
                 statsHeading.textContent = `${headingPrefix} — Operations Statistics`;
                 statsSubheading.textContent = filterKey === 'all'
                     ? 'Live breakdown across all historical and current campus restroom reports'
-                    : `Contextual breakdown for reports currently marked "${filterKey}"`;
+                    : `Contextual breakdown for ${filterDisplayLabel(filterKey).toLowerCase()} reports`;
                 statsBody.innerHTML = buildReportStatsHtml(filterKey, matchingRows);
             }
             statsBody.classList.remove('is-updating');
@@ -670,6 +1029,7 @@ document.addEventListener('DOMContentLoaded', function () {
         }
     }
 
+    // Bind KPI cards
     kpiCards.forEach(card => {
         const activate = () => applyFilter(card.dataset.kpiFilter || 'all', true);
         card.addEventListener('click', activate);
@@ -680,6 +1040,23 @@ document.addEventListener('DOMContentLoaded', function () {
             }
         });
     });
+
+    // Bind quick-filter pill bar
+    tierPills.forEach(pill => {
+        pill.addEventListener('click', function () {
+            const target = pill.dataset.tierFilter || 'all';
+            applyFilter(target === 'resolved' ? 'Resolved' : target, true);
+        });
+    });
+
+    // Bind built-in Show / Hide Resolved toggle button on Tier 3 header
+    const toggleResolvedBtn = tierResolvedHeader.querySelector('#toggleResolvedTierBtn');
+    if (toggleResolvedBtn) {
+        toggleResolvedBtn.addEventListener('click', function () {
+            resolvedCollapsed = !resolvedCollapsed;
+            syncTiersAndRows(currentFilter, !resolvedCollapsed);
+        });
+    }
 
     if (resetBtn) {
         resetBtn.addEventListener('click', () => applyFilter('all', true));
@@ -694,7 +1071,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    // Initialize default TOTAL REPORTS view
+    // Initialize default TOTAL REPORTS view with 3-tier grouping
     applyFilter('all', false);
 });
 </script>
