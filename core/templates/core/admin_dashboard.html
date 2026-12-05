@@ -2,6 +2,164 @@
 {% load static %}
 {% block title %}Admin Control Center — UA RESTROOMCARE{% endblock %}
 
+{% block extra_head %}
+<style>
+    /* Clickable KPI Summary Cards */
+    .kpi-card {
+        cursor: pointer;
+        user-select: none;
+        border: 1px solid #e2e8f0;
+        background: #ffffff !important;
+        transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1),
+                    box-shadow 0.25s ease,
+                    border-color 0.25s ease !important;
+        outline: none;
+    }
+    .kpi-card:hover {
+        transform: translateY(-3px) !important;
+        border-color: #94a3b8 !important;
+        box-shadow: 0 10px 24px -10px rgba(15, 23, 42, 0.16) !important;
+    }
+    .kpi-card:active {
+        transform: scale(0.98) !important;
+    }
+    .kpi-card:focus-visible {
+        border-color: #1e3a8a !important;
+        box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.22) !important;
+    }
+    .kpi-card.is-active {
+        border-color: #1e3a8a !important;
+        box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.16), 0 8px 20px -10px rgba(30, 58, 138, 0.22) !important;
+    }
+    .kpi-card .kpi-indicator {
+        display: block;
+        width: 24px;
+        height: 2.5px;
+        border-radius: 999px;
+        background: transparent;
+        margin: 0.45rem auto 0;
+        transition: background-color 0.25s ease, width 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .kpi-card.is-active .kpi-indicator {
+        background: #1e3a8a;
+        width: 40px;
+    }
+
+    /* Smooth Animated Contextual Statistics Panel */
+    .stats-panel-collapse {
+        overflow: hidden;
+        max-height: 0;
+        opacity: 0;
+        transform: translateY(-8px);
+        margin-bottom: 0;
+        transition: max-height 0.45s cubic-bezier(0.16, 1, 0.3, 1),
+                    opacity 0.32s ease,
+                    transform 0.32s cubic-bezier(0.16, 1, 0.3, 1),
+                    margin-bottom 0.35s ease;
+    }
+    .stats-panel-collapse.is-open {
+        max-height: 980px;
+        opacity: 1;
+        transform: translateY(0);
+        margin-bottom: 1.5rem;
+    }
+    .stats-panel-body {
+        transition: opacity 0.22s ease, transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .stats-panel-body.is-updating {
+        opacity: 0;
+        transform: translateY(4px);
+    }
+    .stat-insight-card {
+        background: #f8fafc;
+        border: 1px solid #e2e8f0;
+        border-radius: 10px;
+        padding: 0.9rem 1rem;
+        height: 100%;
+        transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
+                    box-shadow 0.22s ease,
+                    border-color 0.22s ease;
+    }
+    .stat-insight-card:hover {
+        transform: translateY(-2px);
+        border-color: #cbd5e1;
+        box-shadow: 0 8px 18px -12px rgba(15, 23, 42, 0.16);
+    }
+    .stat-insight-title {
+        font-size: 0.68rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.06em;
+        color: #64748b;
+        margin-bottom: 0.55rem;
+    }
+    .stat-bar-track {
+        width: 100%;
+        height: 6px;
+        border-radius: 999px;
+        background: #e2e8f0;
+        overflow: hidden;
+    }
+    .stat-bar-fill {
+        height: 100%;
+        width: 0%;
+        border-radius: 999px;
+        background: #1e3a8a;
+        transition: width 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .stat-bar-fill.is-muted {
+        background: #475569;
+    }
+    .stat-row-label {
+        font-size: 0.8rem;
+        color: #0f172a;
+        font-weight: 600;
+    }
+    .stat-row-count {
+        font-size: 0.76rem;
+        color: #475569;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    /* Smooth Incident Queue Row Fade-In */
+    @keyframes rowFadeIn {
+        from {
+            opacity: 0;
+            transform: translateY(6px);
+        }
+        to {
+            opacity: 1;
+            transform: translateY(0);
+        }
+    }
+    .incident-row.row-animate-in {
+        animation: rowFadeIn 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+
+    /* Visible Downward Chevron on Status Select Dropdown */
+    .form-select.form-control-water.status-select-dropdown {
+        appearance: none;
+        -webkit-appearance: none;
+        -moz-appearance: none;
+        background-color: #ffffff !important;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3.5 6L8 10.5L12.5 6' stroke='%231e3a8a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+        background-repeat: no-repeat !important;
+        background-position: right 0.65rem center !important;
+        background-size: 12px 12px !important;
+        padding-right: 2rem !important;
+        cursor: pointer;
+    }
+    .form-select.form-control-water.status-select-dropdown:focus {
+        background-color: #ffffff !important;
+        background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M3.5 6L8 10.5L12.5 6' stroke='%231e3a8a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") !important;
+        background-repeat: no-repeat !important;
+        background-position: right 0.65rem center !important;
+        background-size: 12px 12px !important;
+    }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="admin-dashboard-container mb-4">
 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4">
@@ -13,49 +171,77 @@
     </div>
 </div>
 
-<!-- System Status Metrics Grid -->
-<div class="row g-2 g-md-3 mb-4">
+<!-- System Status Metrics Grid (Clickable KPI Filters) -->
+<div class="row g-2 g-md-3 mb-4" id="kpiMetricsGrid">
     <div class="col-6 col-md-4 col-lg-2">
-        <div class="glass-card-pro p-3 text-center">
+        <div class="glass-card-pro kpi-card is-active p-3 text-center" role="button" tabindex="0" data-kpi-filter="all" aria-pressed="true">
             <div class="small text-uppercase fw-bold text-muted" style="font-size: 0.68rem; letter-spacing: 0.5px;">Total Reports</div>
             <h3 class="fw-bold mb-0 mt-1 text-dark">{{ stats.total }}</h3>
             <span class="badge bg-secondary text-white mt-1" style="font-size: 0.65rem;">All Incidents</span>
+            <span class="kpi-indicator"></span>
         </div>
     </div>
     <div class="col-6 col-md-4 col-lg-2">
-        <div class="glass-card-pro p-3 text-center">
+        <div class="glass-card-pro kpi-card p-3 text-center" role="button" tabindex="0" data-kpi-filter="Pending" aria-pressed="false">
             <div class="small text-uppercase fw-bold text-muted" style="font-size: 0.68rem; letter-spacing: 0.5px;">Pending</div>
             <h3 class="fw-bold mb-0 mt-1 text-warning">{{ stats.pending }}</h3>
             <span class="badge mt-1" style="background: #fef3c7; color: #92400e; font-size: 0.65rem;">Awaiting Review</span>
+            <span class="kpi-indicator"></span>
         </div>
     </div>
     <div class="col-6 col-md-4 col-lg-2">
-        <div class="glass-card-pro p-3 text-center">
+        <div class="glass-card-pro kpi-card p-3 text-center" role="button" tabindex="0" data-kpi-filter="Under Review" aria-pressed="false">
             <div class="small text-uppercase fw-bold text-muted" style="font-size: 0.68rem; letter-spacing: 0.5px;">Under Review</div>
             <h3 class="fw-bold mb-0 mt-1 text-primary">{{ stats.under_review }}</h3>
             <span class="badge mt-1" style="background: #e0f2fe; color: #0369a1; font-size: 0.65rem;">Evaluating</span>
+            <span class="kpi-indicator"></span>
         </div>
     </div>
     <div class="col-6 col-md-4 col-lg-2">
-        <div class="glass-card-pro p-3 text-center">
+        <div class="glass-card-pro kpi-card p-3 text-center" role="button" tabindex="0" data-kpi-filter="In Progress" aria-pressed="false">
             <div class="small text-uppercase fw-bold text-muted" style="font-size: 0.68rem; letter-spacing: 0.5px;">In Progress</div>
             <h3 class="fw-bold mb-0 mt-1" style="color: #6366f1;">{{ stats.in_progress }}</h3>
             <span class="badge mt-1" style="background: #ede9fe; color: #5b21b6; font-size: 0.65rem;">Dispatched</span>
+            <span class="kpi-indicator"></span>
         </div>
     </div>
     <div class="col-6 col-md-4 col-lg-2">
-        <div class="glass-card-pro p-3 text-center">
+        <div class="glass-card-pro kpi-card p-3 text-center" role="button" tabindex="0" data-kpi-filter="Resolved" aria-pressed="false">
             <div class="small text-uppercase fw-bold text-muted" style="font-size: 0.68rem; letter-spacing: 0.5px;">Resolved</div>
             <h3 class="fw-bold mb-0 mt-1 text-success">{{ stats.resolved }}</h3>
             <span class="badge mt-1" style="background: #dcfce7; color: #166534; font-size: 0.65rem;">Complete</span>
+            <span class="kpi-indicator"></span>
         </div>
     </div>
     <div class="col-6 col-md-4 col-lg-2">
-        <div class="glass-card-pro p-3 text-center">
+        <div class="glass-card-pro kpi-card p-3 text-center" role="button" tabindex="0" data-kpi-filter="security" aria-pressed="false">
             <div class="small text-uppercase fw-bold text-muted" style="font-size: 0.68rem; letter-spacing: 0.5px;">Security Flags</div>
             <h3 class="fw-bold mb-0 mt-1 text-danger">{{ stats.suspicious }}</h3>
             <span class="badge mt-1" style="background: #ffe4e6; color: #9f1239; font-size: 0.65rem;">Alerts</span>
+            <span class="kpi-indicator"></span>
         </div>
+    </div>
+</div>
+
+<!-- Smooth Animated Contextual Statistics Panel -->
+<div class="stats-panel-collapse is-open" id="kpiStatsPanel"
+     data-total-count="{{ stats.total }}"
+     data-resolved-count="{{ stats.resolved }}"
+     data-suspicious-count="{{ stats.suspicious }}"
+     data-pending-reg-count="{{ stats.pending_registrations }}"
+     data-security-url="{% url 'security_flags' %}">
+    <div class="glass-card-pro p-3 p-md-4">
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+            <div>
+                <h6 class="fw-bold mb-0 text-dark" id="kpiStatsHeading">All Incidents — Operations Statistics</h6>
+                <small class="text-muted" id="kpiStatsSubheading">Live breakdown across all historical and current campus restroom reports</small>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+                <button type="button" class="btn btn-sm btn-outline-secondary d-none" id="kpiResetFilterBtn">Show All Reports</button>
+                <button type="button" class="btn btn-sm btn-outline-secondary" id="kpiCollapseBtn" aria-expanded="true">Hide Stats</button>
+            </div>
+        </div>
+        <div class="stats-panel-body" id="kpiStatsBody"></div>
     </div>
 </div>
 
@@ -65,7 +251,7 @@
         <div class="d-flex align-items-center gap-2">
 <h5 class="fw-bold mb-0 text-dark">Campus Incident Queue & Maintenance Dispatch</h5>
         </div>
-        <span class="badge bg-primary text-white px-3 py-1.5" style="font-size: 0.75rem;">
+        <span class="badge bg-primary text-white px-3 py-1.5" id="queueCountBadge" style="font-size: 0.75rem;">
             {{ stats.total }} Total Reports
         </span>
     </div>
@@ -82,9 +268,14 @@
                     <th class="py-2.5 text-uppercase small text-muted">Update Status & Notes</th>
                 </tr>
             </thead>
-            <tbody>
+            <tbody id="incidentQueueBody">
                 {% for report in reports %}
-                <tr style="border-bottom: 1px solid var(--card-border);">
+                <tr class="incident-row"
+                    data-status="{{ report.status }}"
+                    data-location="{{ report.location.building }} — Flr {{ report.location.floor }} ({{ report.location.room_number }})"
+                    data-category="{{ report.get_category_display }}"
+                    data-reporter="{{ report.user.email|default:report.user.username }}"
+                    style="border-bottom: 1px solid var(--card-border);">
                     <td class="fw-bold text-primary">
                         #{{ report.id }}
                         {% if report.is_urgent %}
@@ -139,7 +330,7 @@
                         <form method="post" action="{% url 'update_status' report.id %}">
                             {% csrf_token %}
                             <div class="input-group input-group-sm mb-1.5" style="max-width: 320px;">
-                                <select name="status" class="form-select form-control-water py-1" style="font-size: 0.82rem;">
+                                <select name="status" class="form-select form-control-water status-select-dropdown py-1" style="font-size: 0.82rem;">
                                     <option value="Pending" {% if report.status == 'Pending' %}selected{% endif %}>Pending</option>
                                     <option value="Under Review" {% if report.status == 'Under Review' %}selected{% endif %}>Under Review</option>
                                     <option value="In Progress" {% if report.status == 'In Progress' %}selected{% endif %}>In Progress</option>
@@ -150,7 +341,7 @@
                                     Update
                                 </button>
                             </div>
-                            <input type="text" name="resolution_notes" class="form-control form-control-water py-1" style="font-size: 0.78rem; max-width: 320px;" placeholder="Attach resolution or rejection notes..." value="{{ report.resolution_notes|default:report.rejection_reason|default:'' }}">
+                            <input type="text" name="resolution_notes" class="form-control form-control-water py-1" style="font-size: 0.78rem; max-width: 320px;" placeholder="Description" value="{{ report.resolution_notes|default:report.rejection_reason|default:'' }}">
                         </form>
                     </td>
                 </tr>
@@ -161,6 +352,11 @@
                     </td>
                 </tr>
                 {% endfor %}
+                <tr id="emptyFilterRow" class="d-none">
+                    <td colspan="6" class="text-center py-5 text-muted" id="emptyFilterText">
+                        No reports match the selected status filter.
+                    </td>
+                </tr>
             </tbody>
         </table>
     </div>
@@ -208,4 +404,298 @@
     </div>
     {% endif %}
 {% endfor %}
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const kpiCards = Array.from(document.querySelectorAll('#kpiMetricsGrid .kpi-card'));
+    const rows = Array.from(document.querySelectorAll('#incidentQueueBody tr.incident-row'));
+    const emptyFilterRow = document.getElementById('emptyFilterRow');
+    const emptyFilterText = document.getElementById('emptyFilterText');
+    const queueBadge = document.getElementById('queueCountBadge');
+    const statsPanel = document.getElementById('kpiStatsPanel');
+    const statsHeading = document.getElementById('kpiStatsHeading');
+    const statsSubheading = document.getElementById('kpiStatsSubheading');
+    const statsBody = document.getElementById('kpiStatsBody');
+    const resetBtn = document.getElementById('kpiResetFilterBtn');
+    const collapseBtn = document.getElementById('kpiCollapseBtn');
+
+    if (!statsPanel || !statsBody) return;
+
+    const totalReports = rows.length;
+    const resolvedTotal = rows.filter(r => r.dataset.status === 'Resolved').length;
+    const suspiciousCount = parseInt(statsPanel.dataset.suspiciousCount || '0', 10);
+    const pendingRegCount = parseInt(statsPanel.dataset.pendingRegCount || '0', 10);
+    const securityUrl = statsPanel.dataset.securityUrl || '/control-center/security-flags/';
+
+    let activeFilter = 'all';
+    let swapTimer = null;
+
+    function escapeHtml(str) {
+        return String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
+    function tallyTop(items, key, limit) {
+        const counts = new Map();
+        items.forEach(item => {
+            const val = (item.dataset[key] || 'Unspecified').trim();
+            counts.set(val, (counts.get(val) || 0) + 1);
+        });
+        return Array.from(counts.entries())
+            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+            .slice(0, limit);
+    }
+
+    function renderBarList(entries, baseCount, emptyMsg, muted) {
+        if (!entries.length) {
+            return `<div class="small text-muted">${escapeHtml(emptyMsg)}</div>`;
+        }
+        const denom = Math.max(baseCount, 1);
+        return entries.map(([label, count]) => {
+            const pct = Math.round((count / denom) * 100);
+            return `
+                <div class="mb-2 last-mb-0">
+                    <div class="d-flex justify-content-between align-items-baseline gap-2 mb-1">
+                        <span class="stat-row-label text-truncate" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
+                        <span class="stat-row-count">${count} (${pct}%)</span>
+                    </div>
+                    <div class="stat-bar-track">
+                        <div class="stat-bar-fill ${muted ? 'is-muted' : ''}" data-target-width="${pct}%"></div>
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function animateBars() {
+        requestAnimationFrame(() => {
+            requestAnimationFrame(() => {
+                statsBody.querySelectorAll('.stat-bar-fill[data-target-width]').forEach(bar => {
+                    bar.style.width = bar.dataset.targetWidth;
+                });
+            });
+        });
+    }
+
+    function buildReportStatsHtml(filterKey, matching) {
+        const count = matching.length;
+        const sharePct = totalReports > 0 ? Math.round((count / totalReports) * 100) : 0;
+        const resolutionRate = totalReports > 0 ? Math.round((resolvedTotal / totalReports) * 100) : 0;
+        const showResRate = filterKey === 'all' || filterKey === 'Resolved';
+        const label = filterKey === 'all' ? 'All Reports' : filterKey;
+
+        const topLocations = tallyTop(matching, 'location', 3);
+        const topCategories = tallyTop(matching, 'category', 4);
+        const topReporters = tallyTop(matching, 'reporter', 3);
+
+        return `
+            <div class="row g-3">
+                <div class="col-12 col-sm-6 col-xl-3">
+                    <div class="stat-insight-card">
+                        <div class="stat-insight-title">Status Count &amp; Share</div>
+                        <div class="d-flex align-items-baseline justify-content-between mb-1">
+                            <span class="h4 fw-bold mb-0 text-dark">${count}</span>
+                            <span class="small fw-semibold" style="color: #1e3a8a;">${sharePct}% of total</span>
+                        </div>
+                        <div class="small text-muted mb-2">${escapeHtml(label)} (${count} of ${totalReports})</div>
+                        <div class="stat-bar-track mb-2">
+                            <div class="stat-bar-fill" data-target-width="${sharePct}%"></div>
+                        </div>
+                        ${showResRate ? `
+                            <div class="pt-2 mt-2 border-top d-flex justify-content-between align-items-center" style="border-color: #e2e8f0 !important;">
+                                <span class="small text-muted fw-semibold">Resolution Rate</span>
+                                <span class="small fw-bold" style="color: #1e3a8a;">${resolutionRate}% (${resolvedTotal}/${totalReports})</span>
+                            </div>
+                        ` : ''}
+                    </div>
+                </div>
+                <div class="col-12 col-sm-6 col-xl-3">
+                    <div class="stat-insight-card">
+                        <div class="stat-insight-title">Most Reported Locations</div>
+                        ${renderBarList(topLocations, count, 'No restroom locations in this filter.', false)}
+                    </div>
+                </div>
+                <div class="col-12 col-sm-6 col-xl-3">
+                    <div class="stat-insight-card">
+                        <div class="stat-insight-title">Most Frequent Categories</div>
+                        ${renderBarList(topCategories, count, 'No issue categories in this filter.', true)}
+                    </div>
+                </div>
+                <div class="col-12 col-sm-6 col-xl-3">
+                    <div class="stat-insight-card">
+                        <div class="stat-insight-title">Top Reporting Users</div>
+                        ${renderBarList(topReporters, count, 'No reporting users in this filter.', false)}
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    function buildSecurityStatsHtml() {
+        const alertBarPct = suspiciousCount > 0 ? Math.min(100, Math.max(15, suspiciousCount * 10)) : 0;
+        const regBarPct = pendingRegCount > 0 ? Math.min(100, Math.max(15, pendingRegCount * 10)) : 0;
+        return `
+            <div class="row g-3 align-items-stretch">
+                <div class="col-12 col-md-4">
+                    <div class="stat-insight-card">
+                        <div class="stat-insight-title">Unreviewed Security Alerts</div>
+                        <div class="d-flex align-items-baseline justify-content-between mb-1">
+                            <span class="h4 fw-bold mb-0 text-dark">${suspiciousCount}</span>
+                            <span class="small fw-semibold" style="color: #1e3a8a;">${suspiciousCount === 1 ? 'Active flag' : 'Active flags'}</span>
+                        </div>
+                        <div class="small text-muted mb-2">${suspiciousCount > 0 ? 'Requires administrative review in Security Log' : 'All security flags are currently reviewed'}</div>
+                        <div class="stat-bar-track">
+                            <div class="stat-bar-fill" data-target-width="${alertBarPct}%"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-12 col-md-4">
+                    <div class="stat-insight-card">
+                        <div class="stat-insight-title">Pending Account Verifications</div>
+                        <div class="d-flex align-items-baseline justify-content-between mb-1">
+                            <span class="h4 fw-bold mb-0 text-dark">${pendingRegCount}</span>
+                            <span class="small fw-semibold text-muted">Awaiting ID review</span>
+                        </div>
+                        <div class="small text-muted mb-2">Student &amp; Faculty accounts pending dual-ID approval</div>
+                        <div class="stat-bar-track">
+                            <div class="stat-bar-fill is-muted" data-target-width="${regBarPct}%"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-12 col-md-4">
+                    <div class="stat-insight-card d-flex flex-column justify-content-between">
+                        <div>
+                            <div class="stat-insight-title">Security &amp; Suspicious Activity Log</div>
+                            <p class="small text-muted mb-3">Inspect flagged accounts, IP addresses, rate-limit triggers, and mark reviewed alerts.</p>
+                        </div>
+                        <div>
+                            <a href="${escapeHtml(securityUrl)}" class="btn btn-blue-signin btn-sm px-3 py-1.5">
+                                Open Security Flags Log &rarr;
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    function applyFilter(filterKey, animateSwap) {
+        activeFilter = filterKey;
+
+        kpiCards.forEach(card => {
+            const isMatch = card.dataset.kpiFilter === filterKey;
+            card.classList.toggle('is-active', isMatch);
+            card.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+        });
+
+        // Filter incident table rows smoothly (Security Flags keeps all rows visible)
+        const matchingRows = [];
+        rows.forEach((row, idx) => {
+            const show = (filterKey === 'all' || filterKey === 'security') || (row.dataset.status === filterKey);
+            row.classList.remove('row-animate-in');
+            if (show) {
+                row.classList.remove('d-none');
+                matchingRows.push(row);
+                if (animateSwap) {
+                    void row.offsetWidth;
+                    row.style.animationDelay = Math.min(idx * 18, 180) + 'ms';
+                    row.classList.add('row-animate-in');
+                }
+            } else {
+                row.classList.add('d-none');
+            }
+        });
+
+        if (emptyFilterRow && rows.length > 0) {
+            if (matchingRows.length === 0) {
+                emptyFilterRow.classList.remove('d-none');
+                if (emptyFilterText) {
+                    emptyFilterText.textContent = `No reports currently have status "${filterKey}".`;
+                }
+            } else {
+                emptyFilterRow.classList.add('d-none');
+            }
+        }
+
+        if (queueBadge) {
+            if (filterKey === 'all' || filterKey === 'security') {
+                queueBadge.textContent = `${totalReports} Total Reports`;
+            } else {
+                queueBadge.textContent = `${matchingRows.length} ${filterKey} of ${totalReports} Reports`;
+            }
+        }
+
+        if (resetBtn) {
+            resetBtn.classList.toggle('d-none', filterKey === 'all');
+        }
+
+        // Open stats panel smoothly if collapsed
+        if (!statsPanel.classList.contains('is-open')) {
+            statsPanel.classList.add('is-open');
+            if (collapseBtn) {
+                collapseBtn.textContent = 'Hide Stats';
+                collapseBtn.setAttribute('aria-expanded', 'true');
+            }
+        }
+
+        const updatePanelContent = () => {
+            if (filterKey === 'security') {
+                statsHeading.textContent = 'Security Flags — Oversight Summary';
+                statsSubheading.textContent = 'Unreviewed security alerts and verification queue overview';
+                statsBody.innerHTML = buildSecurityStatsHtml();
+            } else {
+                const headingPrefix = filterKey === 'all' ? 'All Incidents' : filterKey;
+                statsHeading.textContent = `${headingPrefix} — Operations Statistics`;
+                statsSubheading.textContent = filterKey === 'all'
+                    ? 'Live breakdown across all historical and current campus restroom reports'
+                    : `Contextual breakdown for reports currently marked "${filterKey}"`;
+                statsBody.innerHTML = buildReportStatsHtml(filterKey, matchingRows);
+            }
+            statsBody.classList.remove('is-updating');
+            animateBars();
+        };
+
+        if (animateSwap) {
+            clearTimeout(swapTimer);
+            statsBody.classList.add('is-updating');
+            swapTimer = setTimeout(updatePanelContent, 150);
+        } else {
+            updatePanelContent();
+        }
+    }
+
+    kpiCards.forEach(card => {
+        const activate = () => applyFilter(card.dataset.kpiFilter || 'all', true);
+        card.addEventListener('click', activate);
+        card.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                activate();
+            }
+        });
+    });
+
+    if (resetBtn) {
+        resetBtn.addEventListener('click', () => applyFilter('all', true));
+    }
+
+    if (collapseBtn) {
+        collapseBtn.addEventListener('click', function () {
+            const open = statsPanel.classList.toggle('is-open');
+            collapseBtn.textContent = open ? 'Hide Stats' : 'Show Stats';
+            collapseBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+            if (open) animateBars();
+        });
+    }
+
+    // Initialize default TOTAL REPORTS view
+    applyFilter('all', false);
+});
+</script>
 {% endblock %}
