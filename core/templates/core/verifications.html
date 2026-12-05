@@ -21,7 +21,7 @@
     <div class="glass-card-pro p-3 p-md-4 mb-4">
         <div class="d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2">
             <div class="d-flex align-items-center gap-2">
-<h5 class="fw-bold mb-0 text-dark">Pending Dual-Card Identity Submissions</h5>
+<h5 class="fw-bold mb-0 text-dark">Identity Verification &amp; Security Review Queue</h5>
             </div>
             <span class="badge {% if pending_count > 0 %}bg-warning text-dark{% else %}bg-secondary text-white{% endif %} px-3 py-1.5 fw-bold" style="font-size: 0.75rem;">
                 {{ pending_count }} Requiring Review
@@ -46,7 +46,7 @@
                             <strong class="text-dark">{{ dup.submitted_full_name }}</strong>
                             <div class="mt-1 d-flex flex-wrap gap-1">
                                 <span class="badge text-uppercase" style="background: #ffe4e6; color: #9f1239; border: 1px solid #fecdd3; font-size: 0.65rem;">
-                                    DUPLICATE ACCOUNT ATTEMPT
+                                    DUPLICATE IDENTITY FLAG
                                 </span>
                                 {% if dup.submitted_role == 'professor' %}
                                 <span class="badge bg-info text-dark">Teacher / Faculty</span>
@@ -240,7 +240,7 @@
         <div class="modal-content glass-card-pro p-3 text-start">
             <div class="modal-header border-0 pb-2">
                 <div class="d-flex align-items-center gap-2 flex-wrap">
-                    <span class="badge text-uppercase" style="background: #ffe4e6; color: #9f1239; border: 1px solid #fecdd3; font-size: 0.65rem;">DUPLICATE ACCOUNT ATTEMPT</span>
+                    <span class="badge text-uppercase" style="background: #ffe4e6; color: #9f1239; border: 1px solid #fecdd3; font-size: 0.65rem;">DUPLICATE IDENTITY FLAG</span>
                     <h6 class="modal-title fw-bold text-dark mb-0" id="duplicateDualIdModalLabel{{ dup.id }}">
                         {{ dup.submitted_full_name }} (ID: {{ dup.submitted_student_id }}) &mdash; Existing: {{ dup.existing_user.email }}
                     </h6>

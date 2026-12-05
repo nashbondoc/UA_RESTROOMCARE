@@ -495,7 +495,7 @@ def register_view(request):
 
                 messages.warning(
                     request,
-                    "Duplication Security Review: An account with this institutional email or ID already exists. "
+                    "Institutional Identity Protection: An account with this institutional email or ID already exists. "
                     "Your submission and dual-sided ID photos have been flagged for manual administrative review; "
                     "the existing account remains protected."
                 )
