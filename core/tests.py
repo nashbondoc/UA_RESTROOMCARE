@@ -167,6 +167,7 @@ class UARestroomCareSystemTests(TestCase):
             'last_name': 'Smith',
             'email': 'alice@gmail.com',  # Invalid non-institutional email
             'student_id': '2024-99887',
+            'phone_number': '09171234567',
             'id_picture': test_front,
             'id_picture_back': test_back,
             'password': 'SecretPassword123!',
@@ -175,6 +176,23 @@ class UARestroomCareSystemTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "@ua.edu.ph")
         self.assertFalse(User.objects.filter(email='alice@gmail.com').exists())
+
+        # Blank mobile number must be rejected with a clear error message
+        blank_phone_resp = self.client.post(reverse('register'), {
+            'role': 'student',
+            'first_name': 'Alice',
+            'last_name': 'Smith',
+            'email': 'alice.smith@ua.edu.ph',
+            'student_id': '2024-99887',
+            'phone_number': '',
+            'id_picture': create_test_image('front_p.jpg'),
+            'id_picture_back': create_test_image('back_p.jpg'),
+            'password': 'SecretPassword123!',
+            'confirm_password': 'SecretPassword123!'
+        })
+        self.assertEqual(blank_phone_resp.status_code, 200)
+        self.assertContains(blank_phone_resp, "Mobile number is required for SMS OTP recovery.")
+        self.assertFalse(User.objects.filter(email='alice.smith@ua.edu.ph').exists())
 
     def test_duplicate_student_id_strictly_blocked(self):
         """Duplicate email or ID submissions never overwrite existing accounts; they route to Admin Verifications flagged as DUPLICATE ACCOUNT ATTEMPT."""
@@ -190,13 +208,14 @@ class UARestroomCareSystemTests(TestCase):
             'last_name': 'User',
             'email': 'imposter@ua.edu.ph',
             'student_id': '2024-00123',  # Duplicate!
+            'phone_number': '09171234567',
             'id_picture': test_front,
             'id_picture_back': test_back,
             'password': 'SecretPassword123!',
             'confirm_password': 'SecretPassword123!'
         }, follow=True)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "Duplication")
+        self.assertContains(response, "Institutional Identity Protection:")
         self.assertFalse(User.objects.filter(email='imposter@ua.edu.ph').exists())
         self.student_user.refresh_from_db()
         self.assertEqual(self.student_user.password, original_pw_hash)
@@ -210,21 +229,22 @@ class UARestroomCareSystemTests(TestCase):
             'last_name': 'User2',
             'email': 'imposter2@ua.edu.ph',
             'student_id': '202400123',  # Same normalized ID!
+            'phone_number': '+639171234567',
             'id_picture': create_test_image('front2.jpg'),
             'id_picture_back': create_test_image('back2.jpg'),
             'password': 'SecretPassword123!',
             'confirm_password': 'SecretPassword123!'
         }, follow=True)
         self.assertEqual(response2.status_code, 200)
-        self.assertContains(response2, "Duplication")
+        self.assertContains(response2, "Institutional Identity Protection:")
         self.assertFalse(User.objects.filter(email='imposter2@ua.edu.ph').exists())
         self.assertTrue(SuspiciousActivityLog.objects.filter(user=self.student_user).exists())
 
-        # 3. Admin sees DUPLICATE ACCOUNT ATTEMPT in Verifications and can inspect ID photos
+        # 3. Admin sees DUPLICATE IDENTITY FLAG in Verifications and can inspect ID photos
         self.client.login(username='admin_boss', password='Password123!')
         verif_page = self.client.get(reverse('admin_verifications'))
         self.assertEqual(verif_page.status_code, 200)
-        self.assertContains(verif_page, 'DUPLICATE ACCOUNT ATTEMPT')
+        self.assertContains(verif_page, 'DUPLICATE IDENTITY FLAG')
         dup_img = self.client.get(reverse('duplicate_id_photo', args=[dup1.id, 'front']))
         self.assertEqual(dup_img.status_code, 200)
         self.assertEqual(dup_img['Content-Type'], 'image/jpeg')
@@ -272,6 +292,7 @@ class UARestroomCareSystemTests(TestCase):
             'last_name': 'Santos',
             'email': 'maria.santos@ua.edu.ph',
             'student_id': '2024-11223',
+            'phone_number': '09171234567',
             'id_picture': test_front,
             'id_picture_back': test_back,
             'password': 'SecretPassword123!',
@@ -592,6 +613,7 @@ class UARestroomCareSystemTests(TestCase):
                 'last_name': 'Dizon',
                 'email': 'carlo.dizon@ua.edu.ph',
                 'student_id': '2024990011',
+                'phone_number': '09171234568',
                 'id_picture': test_front,
                 'id_picture_back': test_back,
                 'password': 'SecretPassword123!',
@@ -768,6 +790,7 @@ class UARestroomCareSystemTests(TestCase):
             'last_name': 'Santos',
             'email': 'maria.santos@ua.edu.ph',
             'student_id': '2024-11223',
+            'phone_number': '+639171234569',
             'id_picture': create_test_image('front_db.jpg'),
             'id_picture_back': create_test_image('back_db.jpg'),
             'password': 'SecretPassword123!',
@@ -922,6 +945,7 @@ class FacultyRegistrationTests(TestCase):
         data = {
             'first_name': 'Maria', 'last_name': 'Santos',
             'email': 'maria.santos@ua.edu.ph', 'student_id': 'FAC-778899',
+            'phone_number': '09175554433',
             'id_picture': create_test_image('front.jpg'), 'id_picture_back': create_test_image('back.jpg'),
             'password': 'SecretPassword123!', 'confirm_password': 'SecretPassword123!',
         }

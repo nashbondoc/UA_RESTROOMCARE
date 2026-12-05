@@ -106,16 +106,20 @@ class StudentRegistrationForm(forms.ModelForm):
         })
     )
     phone_number = forms.CharField(
-        label="Mobile Number (for SMS OTP Recovery)",
+        label="Mobile Number",
         max_length=20,
-        required=False,
+        required=True,
+        error_messages={'required': 'Mobile number is required for SMS OTP recovery.'},
         widget=forms.TextInput(attrs={
             'class': 'form-control form-control-water',
             'placeholder': '09XXXXXXXXX or +639XXXXXXXXX',
             'autocomplete': 'tel',
             'inputmode': 'tel',
+            'required': 'required',
+            'pattern': r'^(09\d{9}|\+639\d{9})$',
+            'title': 'Enter a valid Philippine mobile number (09XXXXXXXXX or +639XXXXXXXXX)',
         }),
-        help_text="Philippine mobile number used for 1-minute SMS OTP password recovery."
+        help_text="Required for SMS OTP password recovery"
     )
     id_picture = forms.ImageField(
         label="Student ID (Front)",
@@ -183,7 +187,7 @@ class StudentRegistrationForm(forms.ModelForm):
     def clean_phone_number(self):
         raw = self.cleaned_data.get('phone_number', '').strip()
         if not raw:
-            return ''
+            raise forms.ValidationError("Mobile number is required for SMS OTP recovery.")
         norm = normalize_ph_phone(raw)
         if not norm:
             raise forms.ValidationError("Enter a valid Philippine mobile number (09XXXXXXXXX or +639XXXXXXXXX).")
