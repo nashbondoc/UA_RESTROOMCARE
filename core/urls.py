@@ -11,6 +11,8 @@ urlpatterns = [
     # 2. Student Registration & Verification
     path('register/', views.register_view, name='register'),
     path('verify-student/<int:profile_id>/<str:action>/', views.verify_student, name='verify_student'),
+    path('verify-duplicate/<int:req_id>/<str:action>/', views.verify_duplicate, name='verify_duplicate'),
+    path('media-asset/duplicate/<int:req_id>/id/<str:side>/', views.duplicate_id_photo_view, name='duplicate_id_photo'),
 
     # 3. Incident Reporting
     path('dashboard/', views.dashboard, name='dashboard'),
@@ -26,8 +28,10 @@ urlpatterns = [
     path('review-suspicious/<int:log_id>/', views.mark_suspicious_reviewed, name='mark_suspicious_reviewed'),
     path('audit-logs/', views.audit_logs_view, name='audit_logs'),
 
-    # 5. Account Recovery (Password Reset Workflow)
-    path('password-reset/', views.CustomPasswordResetView.as_view(), name='password_reset'),
+    # 5. Account Recovery (Mobile Number SMS OTP Password Reset Workflow)
+    path('password-reset/', views.password_reset_otp_request_view, name='password_reset'),
+    path('password-reset/verify/', views.password_reset_otp_verify_view, name='password_reset_verify'),
+    path('password-reset/resend/', views.password_reset_otp_resend_view, name='password_reset_resend'),
     path('password-reset/done/', views.CustomPasswordResetDoneView.as_view(), name='password_reset_done'),
     path('password-reset-confirm/<uidb64>/<token>/', views.CustomPasswordResetConfirmView.as_view(), name='password_reset_confirm'),
     path('password-reset-complete/', views.CustomPasswordResetCompleteView.as_view(), name='password_reset_complete'),

@@ -1,14 +1,21 @@
 import re
 import json
+import time
+import hmac
 import base64
+import hashlib
+import secrets
+import datetime
 import requests
 from django.conf import settings
+from django.utils import timezone
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponseNotAllowed, HttpResponse, FileResponse, Http404
 from django.utils._os import safe_join
 from django.core.exceptions import SuspiciousFileOperation
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.contrib.auth import login, logout, authenticate
+from django.contrib.auth.hashers import make_password
 from django.contrib.auth.forms import AuthenticationForm
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
@@ -22,9 +29,33 @@ from django.urls import reverse_lazy
 from django.contrib import messages
 from django.db.models import Q, Count, Case, When, Value, BooleanField
 
-from .models import RestroomReport, RestroomLocation, AuditLog, SuspiciousActivityLog, UserProfile, StoredFile
-from .forms import RestroomReportForm, StudentRegistrationForm, InstitutionalPasswordResetForm
-from .utils import check_rate_limit_and_duplicates, log_audit_event, get_client_ip, get_user_role, compress_image_to_base64
+from .models import (
+    RestroomReport,
+    RestroomLocation,
+    AuditLog,
+    SuspiciousActivityLog,
+    UserProfile,
+    StoredFile,
+    DuplicateRegistrationRequest,
+)
+from .forms import (
+    RestroomReportForm,
+    StudentRegistrationForm,
+    InstitutionalPasswordResetForm,
+    PhoneOTPRequestForm,
+    PhoneOTPVerifyResetForm,
+)
+from .utils import (
+    check_rate_limit_and_duplicates,
+    log_audit_event,
+    get_client_ip,
+    get_user_role,
+    compress_image_to_base64,
+    find_profile_by_phone,
+    mask_phone_number,
+    send_sms_otp,
+    send_institutional_security_email,
+)
 
 
 def is_admin(user):
@@ -103,6 +134,16 @@ def profile_id_photo_view(request, profile_id, side):
     if side == 'front':
         return _serve_data_uri_or_stored_file(profile.id_picture_data, profile.id_picture)
     return _serve_data_uri_or_stored_file(profile.id_picture_back_data, profile.id_picture_back)
+
+
+@login_required
+def duplicate_id_photo_view(request, req_id, side):
+    """On-demand front/back ID photo endpoint for flagged duplicate registration attempts (admin only)."""
+    if not is_admin(request.user) or side not in ('front', 'back'):
+        raise Http404
+    field = 'id_picture_data' if side == 'front' else 'id_picture_back_data'
+    dup = get_object_or_404(DuplicateRegistrationRequest.objects.only('id', field), id=req_id)
+    return _serve_data_uri_or_stored_file(getattr(dup, field), None)
 
 
 def parse_ocr_text(image_file):
@@ -365,20 +406,100 @@ def register_view(request):
             input_first_name = form.cleaned_data['first_name'].strip()
             input_last_name = form.cleaned_data['last_name'].strip()
             input_email = form.cleaned_data['email'].strip().lower()
+            input_phone = form.cleaned_data.get('phone_number', '').strip() or None
             chosen_role = form.cleaned_data['role']
             if chosen_role not in ('student', 'professor'):
                 chosen_role = 'student'
 
-            # Strict Duplication Check Safeguard
+            # Duplicate Institutional Account / Re-Registration Security Guard
             clean_target = re.sub(r'[^a-zA-Z0-9]', '', input_student_id).lower()
-            for existing in UserProfile.objects.exclude(student_id__isnull=True).values_list('student_id', flat=True):
-                if existing and re.sub(r'[^a-zA-Z0-9]', '', existing).lower() == clean_target:
+            existing_user_by_email = (
+                User.objects.filter(Q(email__iexact=input_email) | Q(username__iexact=input_email))
+                .select_related('profile')
+                .first()
+            )
+            existing_profile_by_id = None
+            for cand in UserProfile.objects.select_related('user').exclude(student_id__isnull=True).exclude(student_id=''):
+                if re.sub(r'[^a-zA-Z0-9]', '', cand.student_id).lower() == clean_target:
+                    existing_profile_by_id = cand
+                    break
+
+            if existing_user_by_email or existing_profile_by_id:
+                existing_user = existing_user_by_email or existing_profile_by_id.user
+                if existing_user_by_email and existing_profile_by_id:
+                    match_reason = 'both'
+                elif existing_user_by_email:
+                    match_reason = 'email'
+                else:
+                    match_reason = 'student_id'
+
+                if is_admin(existing_user):
+                    SuspiciousActivityLog.objects.create(
+                        user=existing_user,
+                        reason=f"Blocked duplicate registration attempt targeting administrative account '{existing_user.email}'.",
+                        ip_address=get_client_ip(request),
+                    )
+                    log_audit_event(
+                        None,
+                        "Duplicate Registration Blocked",
+                        f"Blocked attempt to re-register administrative account ({input_email} / ID: {input_student_id}).",
+                        request,
+                        username=input_email,
+                        role=chosen_role,
+                    )
                     messages.error(
                         request,
-                        "Duplication Security Alert: An account with this Student ID has already been registered in the system. "
-                        "Each identity cannot be used to create another account."
+                        "Duplication Security Alert: This account is protected and cannot be re-registered."
                     )
                     return render(request, 'core/register.html', {'form': form})
+
+                front_b64 = compress_image_to_base64(uploaded_front) if uploaded_front else ""
+                back_b64 = compress_image_to_base64(uploaded_back) if uploaded_back else ""
+
+                dup_req = DuplicateRegistrationRequest.objects.create(
+                    existing_user=existing_user,
+                    match_reason=match_reason,
+                    submitted_role=chosen_role,
+                    submitted_first_name=input_first_name,
+                    submitted_last_name=input_last_name,
+                    submitted_email=input_email,
+                    submitted_student_id=input_student_id,
+                    submitted_phone_number=input_phone,
+                    submitted_password_hash=make_password(form.cleaned_data['password']),
+                    id_picture_data=front_b64,
+                    id_picture_back_data=back_b64,
+                    ip_address=get_client_ip(request),
+                    status='pending',
+                )
+
+                log_audit_event(
+                    None,
+                    "Duplicate Registration Flagged",
+                    f"Duplicate account submission #{dup_req.id} routed to Admin Verifications "
+                    f"(Match: {match_reason} | Existing: {existing_user.email} | Submitted ID: {input_student_id}).",
+                    request,
+                    username=input_email,
+                    role=chosen_role,
+                )
+
+                client_ip = get_client_ip(request)
+                repeat_count = DuplicateRegistrationRequest.objects.filter(
+                    Q(existing_user=existing_user) | (Q(ip_address=client_ip) if client_ip else Q(pk=dup_req.pk))
+                ).count()
+                if repeat_count >= 2:
+                    SuspiciousActivityLog.objects.create(
+                        user=existing_user,
+                        reason=f"Repeated duplicate account registration attempts ({repeat_count}) targeting '{existing_user.email}' (ID: {input_student_id}).",
+                        ip_address=client_ip,
+                    )
+
+                messages.warning(
+                    request,
+                    "Duplication Security Review: An account with this institutional email or ID already exists. "
+                    "Your submission and dual-sided ID photos have been flagged for manual administrative review; "
+                    "the existing account remains protected."
+                )
+                return redirect('login')
 
             is_auto_verified = False
             is_active_status = False
@@ -438,6 +559,7 @@ def register_view(request):
                     user=user,
                     role=chosen_role,
                     student_id=input_student_id,
+                    phone_number=input_phone,
                     id_picture=uploaded_front,
                     id_picture_back=uploaded_back,
                     id_picture_data=front_b64,
@@ -450,6 +572,7 @@ def register_view(request):
                     user=user,
                     role=chosen_role,
                     student_id=input_student_id,
+                    phone_number=input_phone,
                     id_picture_data=front_b64,
                     id_picture_back_data=back_b64,
                     is_verified=is_auto_verified
@@ -715,10 +838,150 @@ def admin_verifications_view(request):
         )
         .order_by('-user__date_joined')
     )
+    pending_duplicates = list(
+        DuplicateRegistrationRequest.objects.filter(status='pending')
+        .select_related('existing_user', 'existing_user__profile')
+        .defer('id_picture_data', 'id_picture_back_data')
+        .annotate(
+            has_front_id=Case(
+                When(Q(id_picture_data__isnull=False) & ~Q(id_picture_data=''), then=Value(True)),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
+            has_back_id=Case(
+                When(Q(id_picture_back_data__isnull=False) & ~Q(id_picture_back_data=''), then=Value(True)),
+                default=Value(False),
+                output_field=BooleanField(),
+            ),
+        )
+        .order_by('-created_at')
+    )
     return render(request, 'core/verifications.html', {
         'pending_students': pending_students,
-        'pending_count': len(pending_students),
+        'pending_duplicates': pending_duplicates,
+        'pending_count': len(pending_students) + len(pending_duplicates),
     })
+
+
+@login_required
+def verify_duplicate(request, req_id, action):
+    """
+    Admin disposition of a flagged DUPLICATE ACCOUNT ATTEMPT:
+    - approve: authorizes account replacement/reset using newly verified credentials & ID cards,
+      logs audit event, and sends @ua.edu.ph confirmation email.
+    - reject: discards duplicate attempt while keeping original account untouched,
+      logs audit event (plus SuspiciousActivityLog if repeated), and notifies @ua.edu.ph owner.
+    """
+    if not is_admin(request.user):
+        messages.error(request, "Access Denied: Administrative privileges required.")
+        return redirect('dashboard')
+
+    if request.method != 'POST':
+        return HttpResponseNotAllowed(['POST'])
+
+    dup = get_object_or_404(
+        DuplicateRegistrationRequest.objects.select_related('existing_user'),
+        id=req_id,
+        status='pending',
+    )
+    existing_user = dup.existing_user
+    existing_profile, _ = UserProfile.objects.get_or_create(
+        user=existing_user,
+        defaults={'role': dup.submitted_role},
+    )
+    target_email = existing_user.email or dup.submitted_email
+
+    if action == 'approve':
+        existing_user.first_name = dup.submitted_first_name
+        existing_user.last_name = dup.submitted_last_name
+        existing_user.password = dup.submitted_password_hash
+        existing_user.is_active = True
+
+        # Update email/username safely only if no other user owns it
+        if not User.objects.exclude(pk=existing_user.pk).filter(
+            Q(email__iexact=dup.submitted_email) | Q(username__iexact=dup.submitted_email)
+        ).exists():
+            existing_user.email = dup.submitted_email
+            existing_user.username = dup.submitted_email
+        existing_user.save()
+
+        existing_profile.role = dup.submitted_role
+        existing_profile.is_verified = True
+        if dup.submitted_phone_number:
+            existing_profile.phone_number = dup.submitted_phone_number
+        if dup.id_picture_data:
+            existing_profile.id_picture_data = dup.id_picture_data
+        if dup.id_picture_back_data:
+            existing_profile.id_picture_back_data = dup.id_picture_back_data
+        if dup.submitted_student_id and not UserProfile.objects.exclude(pk=existing_profile.pk).filter(
+            student_id=dup.submitted_student_id
+        ).exists():
+            existing_profile.student_id = dup.submitted_student_id
+        existing_profile.save()
+
+        dup.status = 'approved'
+        dup.save(update_fields=['status'])
+
+        log_audit_event(
+            request.user,
+            "Duplicate Account Approved",
+            f"Authorized account replacement/reset for {existing_user.email} (Duplicate Request #{dup.id}, ID: {dup.submitted_student_id}).",
+            request,
+        )
+        send_institutional_security_email(
+            existing_user.email,
+            "UA RESTROOMCARE — Account Replacement Approved",
+            (
+                f"Hello {existing_user.get_full_name() or existing_user.email},\n\n"
+                "An administrator has verified your dual-sided University ID and approved your account "
+                "replacement/credential update on UA RESTROOMCARE. Your account is active and ready to sign in.\n\n"
+                "If you did not request this change, please contact Campus Administration immediately."
+            ),
+        )
+        messages.success(
+            request,
+            f"Approved account replacement for '{existing_user.email}'. Credentials updated and confirmation sent."
+        )
+
+    elif action == 'reject':
+        dup.status = 'rejected'
+        dup.save(update_fields=['status'])
+
+        log_audit_event(
+            request.user,
+            "Duplicate Account Rejected",
+            f"Blocked duplicate registration attempt #{dup.id} targeting {target_email} "
+            f"(Submitted email: {dup.submitted_email}, ID: {dup.submitted_student_id}). Original account untouched.",
+            request,
+        )
+
+        repeat_count = DuplicateRegistrationRequest.objects.filter(
+            Q(existing_user=existing_user) | (Q(ip_address=dup.ip_address) if dup.ip_address else Q(pk=dup.pk))
+        ).count()
+        if repeat_count >= 2:
+            SuspiciousActivityLog.objects.create(
+                user=existing_user,
+                reason=f"Blocked repeated duplicate registration attempt #{dup.id} ({repeat_count} total) targeting '{target_email}'.",
+                ip_address=dup.ip_address,
+            )
+
+        send_institutional_security_email(
+            target_email,
+            "UA RESTROOMCARE — Security Alert: Blocked Duplicate Registration Attempt",
+            (
+                f"Hello {existing_user.get_full_name() or target_email},\n\n"
+                "Campus Administration has blocked an unauthorized or duplicate registration attempt that used "
+                "your University of the Assumption account details. Your existing verified account remains safe "
+                "and completely unchanged.\n\n"
+                "No action is required unless you need to update your password."
+            ),
+        )
+        messages.warning(
+            request,
+            f"Rejected duplicate registration attempt for '{target_email}'. Original verified account remains untouched."
+        )
+
+    return redirect('admin_verifications')
 
 
 @login_required
@@ -861,8 +1124,228 @@ def audit_logs_view(request):
 
 
 # -------------------------------------------------------------
-# 5. ACCOUNT RECOVERY (PASSWORD RESET WORKFLOW)
+# 5. ACCOUNT RECOVERY (MOBILE SMS OTP — STRICT 60-SECOND EXPIRY)
 # -------------------------------------------------------------
+
+OTP_TTL_SECONDS = 60
+OTP_MAX_ATTEMPTS = 5
+OTP_HOURLY_LIMIT = 5
+OTP_SESSION_KEY = 'sms_otp_reset'
+
+
+def _hash_otp_code(user_id, otp_code, issued_at):
+    payload = f"{settings.SECRET_KEY}:{user_id}:{otp_code}:{issued_at}".encode('utf-8')
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _issue_sms_otp(request, user, norm_phone, audit_action="Password Reset OTP Requested"):
+    """Generate a cryptographically random 6-digit OTP valid for strictly 60 seconds,
+    store its salted hash in the signed session, enforce hourly rate limit, and send SMS."""
+    ip = get_client_ip(request)
+    one_hour_ago = timezone.now() - datetime.timedelta(hours=1)
+    recent_requests = AuditLog.objects.filter(
+        action__in=["Password Reset OTP Requested", "Password Reset OTP Resent"],
+        timestamp__gte=one_hour_ago,
+    ).filter(Q(actor=user) | (Q(ip_address=ip) if ip else Q(actor=user))).count()
+
+    if recent_requests >= OTP_HOURLY_LIMIT:
+        SuspiciousActivityLog.objects.create(
+            user=user,
+            reason=f"SMS OTP password reset rate limit exceeded ({recent_requests + 1} requests/hr).",
+            ip_address=ip,
+        )
+        log_audit_event(
+            user,
+            "OTP Rate Limit Violation",
+            f"Blocked SMS OTP request for {mask_phone_number(norm_phone)} after exceeding hourly limit.",
+            request,
+        )
+        return False, "Too many OTP requests in the last hour. Please wait before trying again."
+
+    otp_code = f"{secrets.randbelow(1_000_000):06d}"
+    issued_at = int(time.time())
+    expires_at = issued_at + OTP_TTL_SECONDS
+
+    request.session[OTP_SESSION_KEY] = {
+        'user_id': user.pk,
+        'phone': norm_phone,
+        'otp_hash': _hash_otp_code(user.pk, otp_code, issued_at),
+        'issued_at': issued_at,
+        'expires_at': expires_at,
+        'attempts': 0,
+    }
+    request.session.modified = True
+
+    send_sms_otp(norm_phone, otp_code)
+    log_audit_event(
+        user,
+        audit_action,
+        f"6-digit SMS OTP dispatched to {mask_phone_number(norm_phone)} (valid for 60 seconds).",
+        request,
+    )
+    return True, None
+
+
+def password_reset_otp_request_view(request):
+    """Step 1: Enter registered Philippine mobile number (09XXXXXXXXX or +639XXXXXXXXX) to receive a 60s SMS OTP."""
+    if request.user.is_authenticated:
+        return redirect('dashboard')
+
+    if request.method == 'POST':
+        form = PhoneOTPRequestForm(request.POST)
+        if form.is_valid():
+            norm_phone = form.cleaned_data['phone_number']
+            profile = find_profile_by_phone(norm_phone)
+            if not profile or not profile.user:
+                log_audit_event(
+                    None,
+                    "Failed Password Reset OTP Request",
+                    f"No registered Student/Faculty account matched mobile {mask_phone_number(norm_phone)}.",
+                    request,
+                    username=mask_phone_number(norm_phone),
+                    role='unregistered',
+                )
+                form.add_error(
+                    'phone_number',
+                    "No registered Student or Faculty account was found with this mobile number."
+                )
+            else:
+                ok, err = _issue_sms_otp(request, profile.user, norm_phone, "Password Reset OTP Requested")
+                if not ok:
+                    messages.error(request, err)
+                else:
+                    messages.info(
+                        request,
+                        f"A 6-digit SMS verification code was sent to {mask_phone_number(norm_phone)}. "
+                        "It expires in 1 minute (60 seconds)."
+                    )
+                    return redirect('password_reset_verify')
+    else:
+        form = PhoneOTPRequestForm()
+
+    return render(request, 'core/password_reset.html', {'form': form})
+
+
+def password_reset_otp_verify_view(request):
+    """Step 2: Verify 6-digit SMS OTP strictly within 60 seconds and set a new password."""
+    if request.user.is_authenticated:
+        return redirect('dashboard')
+
+    otp_state = request.session.get(OTP_SESSION_KEY)
+    if not otp_state or not otp_state.get('user_id'):
+        messages.info(request, "Please enter your registered mobile number to request a new 6-digit SMS OTP.")
+        return redirect('password_reset')
+
+    now = int(time.time())
+    expires_at = int(otp_state.get('expires_at', 0))
+    remaining_seconds = max(0, expires_at - now)
+    masked_phone = mask_phone_number(otp_state.get('phone', ''))
+
+    if request.method == 'POST':
+        form = PhoneOTPVerifyResetForm(request.POST)
+        # Strict 60-second expiration check BEFORE accepting any OTP submission
+        if now > expires_at or not otp_state.get('otp_hash'):
+            otp_state['otp_hash'] = ''
+            request.session[OTP_SESSION_KEY] = otp_state
+            request.session.modified = True
+            target_user = User.objects.filter(pk=otp_state.get('user_id')).first()
+            log_audit_event(
+                target_user,
+                "Password Reset OTP Expired",
+                f"Rejected expired SMS OTP submission for {masked_phone} after 60-second window.",
+                request,
+            )
+            messages.error(request, "OTP expired after 1 minute. Please request a new code.")
+            return render(request, 'core/password_reset_otp_verify.html', {
+                'form': form,
+                'masked_phone': masked_phone,
+                'remaining_seconds': 0,
+                'is_expired': True,
+            })
+
+        if form.is_valid():
+            submitted_code = form.cleaned_data['otp_code']
+            expected_hash = _hash_otp_code(
+                otp_state['user_id'],
+                submitted_code,
+                otp_state.get('issued_at', 0),
+            )
+            if not hmac.compare_digest(expected_hash, otp_state['otp_hash']):
+                otp_state['attempts'] = int(otp_state.get('attempts', 0)) + 1
+                if otp_state['attempts'] >= OTP_MAX_ATTEMPTS:
+                    otp_state['otp_hash'] = ''
+                    otp_state['expires_at'] = now - 1
+                    remaining_seconds = 0
+                    messages.error(
+                        request,
+                        "Maximum OTP verification attempts reached. Please request a new 6-digit code."
+                    )
+                else:
+                    form.add_error('otp_code', "Invalid 6-digit verification code. Please check your SMS and try again.")
+                request.session[OTP_SESSION_KEY] = otp_state
+                request.session.modified = True
+            else:
+                target_user = get_object_or_404(User, pk=otp_state['user_id'])
+                target_user.set_password(form.cleaned_data['new_password'])
+                target_user.save()
+                # Immediately invalidate used OTP
+                request.session.pop(OTP_SESSION_KEY, None)
+                request.session.modified = True
+                log_audit_event(
+                    target_user,
+                    "Password Reset Completed (SMS OTP)",
+                    f"User '{target_user.email or target_user.username}' reset their password via 60-second SMS OTP.",
+                    request,
+                )
+                messages.success(
+                    request,
+                    "Password reset successful! You may now sign in with your new password."
+                )
+                return redirect('login')
+    else:
+        form = PhoneOTPVerifyResetForm()
+
+    return render(request, 'core/password_reset_otp_verify.html', {
+        'form': form,
+        'masked_phone': masked_phone,
+        'remaining_seconds': remaining_seconds,
+        'is_expired': remaining_seconds <= 0 or not otp_state.get('otp_hash'),
+    })
+
+
+def password_reset_otp_resend_view(request):
+    """Resend a fresh 6-digit SMS OTP once the strict 60-second cooldown window expires."""
+    if request.method != 'POST':
+        return HttpResponseNotAllowed(['POST'])
+
+    otp_state = request.session.get(OTP_SESSION_KEY)
+    if not otp_state or not otp_state.get('user_id') or not otp_state.get('phone'):
+        messages.info(request, "Session expired. Please enter your registered mobile number again.")
+        return redirect('password_reset')
+
+    now = int(time.time())
+    expires_at = int(otp_state.get('expires_at', 0))
+    if now < expires_at and otp_state.get('otp_hash'):
+        wait_secs = expires_at - now
+        messages.warning(request, f"Please wait {wait_secs}s before requesting a new OTP code.")
+        return redirect('password_reset_verify')
+
+    target_user = User.objects.filter(pk=otp_state['user_id']).first()
+    if not target_user:
+        request.session.pop(OTP_SESSION_KEY, None)
+        return redirect('password_reset')
+
+    ok, err = _issue_sms_otp(request, target_user, otp_state['phone'], "Password Reset OTP Resent")
+    if not ok:
+        messages.error(request, err)
+    else:
+        messages.info(
+            request,
+            f"A new 6-digit SMS verification code was sent to {mask_phone_number(otp_state['phone'])}. "
+            "Valid for 1 minute (60 seconds)."
+        )
+    return redirect('password_reset_verify')
+
 
 class CustomPasswordResetView(PasswordResetView):
     template_name = 'core/password_reset.html'

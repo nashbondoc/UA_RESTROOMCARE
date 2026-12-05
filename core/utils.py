@@ -1,9 +1,17 @@
 import io
+import os
+import re
 import base64
+import logging
+import requests
 from PIL import Image, ImageOps
+from django.conf import settings
+from django.core.mail import send_mail
 from django.utils import timezone
 import datetime
-from .models import RestroomReport, SuspiciousActivityLog, AuditLog
+from .models import RestroomReport, SuspiciousActivityLog, AuditLog, UserProfile
+
+logger = logging.getLogger(__name__)
 
 
 def compress_image_to_base64(image_file, max_dimension=1200, quality=80):
@@ -153,3 +161,122 @@ def log_audit_event(actor, action, details="", request=None, username=None, role
         details=f"[user={username}|role={role}] {details}".rstrip(),
         ip_address=ip
     )
+
+
+def normalize_ph_phone(raw_phone):
+    """Normalize a Philippine mobile number (09XXXXXXXXX or +639XXXXXXXXX) to +639XXXXXXXXX, or None."""
+    if not raw_phone:
+        return None
+    cleaned = re.sub(r'[\s\-\(\)]+', '', str(raw_phone).strip())
+    if re.fullmatch(r'\+639\d{9}', cleaned):
+        return cleaned
+    if re.fullmatch(r'639\d{9}', cleaned):
+        return '+' + cleaned
+    if re.fullmatch(r'09\d{9}', cleaned):
+        return '+63' + cleaned[1:]
+    if re.fullmatch(r'9\d{9}', cleaned):
+        return '+63' + cleaned
+    return None
+
+
+def mask_phone_number(norm_phone):
+    """Return a privacy-masked phone number such as '+63 9•• ••• 4567'."""
+    if not norm_phone or len(norm_phone) < 4:
+        return 'registered mobile'
+    return f"+63 9•• ••• {norm_phone[-4:]}"
+
+
+def find_profile_by_phone(raw_phone):
+    """Safely look up a Student/Faculty UserProfile by registered Philippine mobile number."""
+    norm = normalize_ph_phone(raw_phone)
+    if not norm:
+        return None
+    local_fmt = '0' + norm[3:]  # 09XXXXXXXXX
+    # Fast indexed lookup for normalized/local formats first
+    profile = (
+        UserProfile.objects.select_related('user')
+        .exclude(role='admin')
+        .filter(phone_number__in=[norm, local_fmt, norm[1:]])
+        .first()
+    )
+    if profile:
+        return profile
+    # Fallback scan handles formatted or custom-decrypted phone fields safely
+    for candidate in UserProfile.objects.select_related('user').exclude(role='admin').exclude(phone_number__isnull=True).exclude(phone_number=''):
+        if normalize_ph_phone(candidate.phone_number) == norm:
+            return candidate
+    return None
+
+
+def send_sms_otp(phone_number, otp_code):
+    """Dispatch a 6-digit SMS OTP via configured Philippine SMS gateway (Semaphore/Twilio),
+    falling back to safe server logging when env vars are not configured."""
+    norm = normalize_ph_phone(phone_number) or str(phone_number)
+    message_text = (
+        f"UA RESTROOMCARE: Your password reset verification code is {otp_code}. "
+        "Valid for 1 minute (60 seconds). Do not share this code."
+    )
+
+    sms_api_key = os.environ.get('SMS_API_KEY') or getattr(settings, 'SMS_API_KEY', '')
+    sms_sender = os.environ.get('SMS_SENDER_NAME') or getattr(settings, 'SMS_SENDER_NAME', 'UARestroom')
+
+    if sms_api_key:
+        try:
+            resp = requests.post(
+                'https://api.semaphore.co/api/v4/messages',
+                data={
+                    'apikey': sms_api_key,
+                    'number': norm,
+                    'message': message_text,
+                    'sendername': sms_sender,
+                },
+                timeout=6,
+            )
+            if resp.status_code in (200, 201):
+                return {'sent': True, 'provider': 'semaphore'}
+            logger.warning("Semaphore SMS gateway returned status %s for %s", resp.status_code, mask_phone_number(norm))
+            return {'sent': False, 'provider': 'semaphore', 'status': resp.status_code}
+        except Exception as exc:
+            logger.warning("SMS gateway error (Semaphore): %s", exc)
+            return {'sent': False, 'provider': 'semaphore', 'error': str(exc)}
+
+    twilio_sid = os.environ.get('TWILIO_ACCOUNT_SID', '')
+    twilio_token = os.environ.get('TWILIO_AUTH_TOKEN', '')
+    twilio_from = os.environ.get('TWILIO_FROM_NUMBER', '')
+    if twilio_sid and twilio_token and twilio_from:
+        try:
+            resp = requests.post(
+                f"https://api.twilio.com/2010-04-01/Accounts/{twilio_sid}/Messages.json",
+                data={'From': twilio_from, 'To': norm, 'Body': message_text},
+                auth=(twilio_sid, twilio_token),
+                timeout=6,
+            )
+            if resp.status_code in (200, 201):
+                return {'sent': True, 'provider': 'twilio'}
+            logger.warning("Twilio SMS gateway returned status %s", resp.status_code)
+            return {'sent': False, 'provider': 'twilio', 'status': resp.status_code}
+        except Exception as exc:
+            logger.warning("SMS gateway error (Twilio): %s", exc)
+            return {'sent': False, 'provider': 'twilio', 'error': str(exc)}
+
+    # Safe fallback when SMS gateway credentials are not configured
+    logger.info("[SMS OTP Fallback] To=%s | Code=%s (expires in 60s)", mask_phone_number(norm), otp_code)
+    return {'sent': True, 'provider': 'fallback_log'}
+
+
+def send_institutional_security_email(to_email, subject, body):
+    """Send an institutional @ua.edu.ph security notification safely without crashing."""
+    if not to_email:
+        return False
+    try:
+        send_mail(
+            subject=subject,
+            message=body,
+            from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', 'UA RestroomCare Security <no-reply@ua.edu.ph>'),
+            recipient_list=[to_email],
+            fail_silently=True,
+        )
+        return True
+    except Exception as exc:
+        logger.warning("Failed to dispatch security email to %s: %s", to_email, exc)
+        return False

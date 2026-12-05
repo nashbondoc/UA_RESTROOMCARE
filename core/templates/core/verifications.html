@@ -40,6 +40,67 @@
                     </tr>
                 </thead>
                 <tbody>
+                    {% for dup in pending_duplicates %}
+                    <tr style="border-bottom: 1px solid var(--card-border); background-color: #fff8f8;">
+                        <td>
+                            <strong class="text-dark">{{ dup.submitted_full_name }}</strong>
+                            <div class="mt-1 d-flex flex-wrap gap-1">
+                                <span class="badge text-uppercase" style="background: #ffe4e6; color: #9f1239; border: 1px solid #fecdd3; font-size: 0.65rem;">
+                                    DUPLICATE ACCOUNT ATTEMPT
+                                </span>
+                                {% if dup.submitted_role == 'professor' %}
+                                <span class="badge bg-info text-dark">Teacher / Faculty</span>
+                                {% else %}
+                                <span class="badge bg-primary">Student</span>
+                                {% endif %}
+                            </div>
+                            <div class="small text-muted mt-1" style="font-size: 0.74rem;">
+                                Existing: <strong class="text-dark">{{ dup.existing_user.email }}</strong>
+                                ({% if dup.existing_user.is_active and dup.existing_user.profile.is_verified %}Active &amp; Verified{% else %}Pending / Inactive{% endif %})
+                                &bull; Matched by {% if dup.match_reason == 'both' %}Email &amp; ID{% elif dup.match_reason == 'email' %}Email{% else %}ID #{% endif %}
+                            </div>
+                        </td>
+                        <td>
+                            <code class="text-dark">{{ dup.submitted_email }}</code>
+                        </td>
+                        <td>
+                            <span class="badge bg-light text-dark border">{{ dup.submitted_student_id|default:"N/A" }}</span>
+                        </td>
+                        <td>
+                            <div class="d-flex align-items-center gap-2 mb-2">
+                                {% if dup.has_front_id %}
+                                <a href="{% url 'duplicate_id_photo' dup.id 'front' %}" target="_blank" rel="noopener" title="Open Front ID full size">
+                                    <img src="{% url 'duplicate_id_photo' dup.id 'front' %}" alt="Front ID of {{ dup.submitted_email }}" loading="lazy" decoding="async" style="width: 96px; height: 62px; object-fit: cover; border-radius: 6px; border: 1px solid var(--card-border);">
+                                </a>
+                                {% else %}<span class="small text-muted">No front</span>{% endif %}
+                                {% if dup.has_back_id %}
+                                <a href="{% url 'duplicate_id_photo' dup.id 'back' %}" target="_blank" rel="noopener" title="Open Back ID full size">
+                                    <img src="{% url 'duplicate_id_photo' dup.id 'back' %}" alt="Back ID of {{ dup.submitted_email }}" loading="lazy" decoding="async" style="width: 96px; height: 62px; object-fit: cover; border-radius: 6px; border: 1px solid var(--card-border);">
+                                </a>
+                                {% else %}<span class="small text-muted">No back</span>{% endif %}
+                            </div>
+                            <button type="button" class="btn btn-sm btn-outline-primary px-3 py-1" data-bs-toggle="modal" data-bs-target="#duplicateDualIdModal{{ dup.id }}">
+                                Inspect Front &amp; Back
+                            </button>
+                        </td>
+                        <td class="text-center">
+                            <div class="d-inline-flex gap-2 flex-wrap justify-content-center">
+                                <form method="post" action="{% url 'verify_duplicate' dup.id 'approve' %}" class="d-inline" onsubmit="return confirm('Authorize account replacement/reset for {{ dup.existing_user.email }} using this newly verified submission?');">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-blue-signin btn-sm px-3 fw-semibold">
+                                        Approve Replacement
+                                    </button>
+                                </form>
+                                <form method="post" action="{% url 'verify_duplicate' dup.id 'reject' %}" class="d-inline" onsubmit="return confirm('Block this duplicate attempt and keep the original verified account untouched?');">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-outline-danger btn-sm px-3 fw-semibold">
+                                        Reject &amp; Block
+                                    </button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
                     {% for profile in pending_students %}
                     <tr style="border-bottom: 1px solid var(--card-border);">
                         <td>
@@ -93,6 +154,7 @@
                         </td>
                     </tr>
                     {% empty %}
+                    {% if not pending_duplicates %}
                     <tr>
                         <td colspan="5" class="text-center py-5 text-muted">
 
@@ -100,6 +162,7 @@
                             <small class="text-muted">All student accounts are verified or no pending registrations exist.</small>
                         </td>
                     </tr>
+                    {% endif %}
                     {% endfor %}
                 </tbody>
             </table>
@@ -162,6 +225,71 @@
                         {% csrf_token %}
                         <button type="submit" class="btn btn-outline-danger btn-sm px-3 fw-bold">
                             Reject
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endfor %}
+
+{% for dup in pending_duplicates %}
+<div class="modal fade" id="duplicateDualIdModal{{ dup.id }}" tabindex="-1" aria-labelledby="duplicateDualIdModalLabel{{ dup.id }}" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg">
+        <div class="modal-content glass-card-pro p-3 text-start">
+            <div class="modal-header border-0 pb-2">
+                <div class="d-flex align-items-center gap-2 flex-wrap">
+                    <span class="badge text-uppercase" style="background: #ffe4e6; color: #9f1239; border: 1px solid #fecdd3; font-size: 0.65rem;">DUPLICATE ACCOUNT ATTEMPT</span>
+                    <h6 class="modal-title fw-bold text-dark mb-0" id="duplicateDualIdModalLabel{{ dup.id }}">
+                        {{ dup.submitted_full_name }} (ID: {{ dup.submitted_student_id }}) &mdash; Existing: {{ dup.existing_user.email }}
+                    </h6>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body py-2" style="max-height: 75vh; overflow-y: auto;">
+                <div class="p-2.5 rounded mb-3 small" style="background: #f8fafc; border: 1px solid #e2e8f0; color: #334155;">
+                    <strong>Existing Account Status:</strong>
+                    {% if dup.existing_user.is_active and dup.existing_user.profile.is_verified %}Active &amp; Verified{% else %}Pending / Inactive{% endif %}
+                    &bull; <strong>Match Reason:</strong>
+                    {% if dup.match_reason == 'both' %}Institutional Email &amp; ID Number{% elif dup.match_reason == 'email' %}Institutional Email{% else %}Student / Faculty ID Number{% endif %}
+                </div>
+                <div class="row g-3">
+                    <div class="col-12 col-md-6 text-center">
+                        <div class="p-2 rounded mb-2 bg-light border">
+                            <span class="small fw-bold text-dark">Newly Uploaded Front ID</span>
+                        </div>
+                        {% if dup.has_front_id %}
+                            <a href="{% url 'duplicate_id_photo' dup.id 'front' %}" target="_blank" rel="noopener" title="Open full size"><img data-src="{% url 'duplicate_id_photo' dup.id 'front' %}" alt="Front ID" loading="lazy" decoding="async" class="img-fluid rounded shadow-sm" style="max-height: 380px; object-fit: contain; border: 1px solid var(--card-border); cursor: zoom-in;"></a>
+                        {% else %}
+                            <div class="p-4 small text-muted">No front image uploaded</div>
+                        {% endif %}
+                    </div>
+                    <div class="col-12 col-md-6 text-center">
+                        <div class="p-2 rounded mb-2 bg-light border">
+                            <span class="small fw-bold text-dark">Newly Uploaded Back ID</span>
+                        </div>
+                        {% if dup.has_back_id %}
+                            <a href="{% url 'duplicate_id_photo' dup.id 'back' %}" target="_blank" rel="noopener" title="Open full size"><img data-src="{% url 'duplicate_id_photo' dup.id 'back' %}" alt="Back ID" loading="lazy" decoding="async" class="img-fluid rounded shadow-sm" style="max-height: 380px; object-fit: contain; border: 1px solid var(--card-border); cursor: zoom-in;"></a>
+                        {% else %}
+                            <div class="p-4 small text-muted">No back image uploaded</div>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer border-0 pt-2 d-flex justify-content-between flex-wrap gap-2">
+                <small class="text-muted">Submitted Email: {{ dup.submitted_email }}</small>
+                <div class="d-flex gap-2">
+                    <form method="post" action="{% url 'verify_duplicate' dup.id 'approve' %}" class="d-inline">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-blue-signin btn-sm px-3 fw-bold">
+                            Approve Replacement
+                        </button>
+                    </form>
+                    <form method="post" action="{% url 'verify_duplicate' dup.id 'reject' %}" class="d-inline" onsubmit="return confirm('Block this duplicate attempt and protect the existing account?');">
+                        {% csrf_token %}
+                        <button type="submit" class="btn btn-outline-danger btn-sm px-3 fw-bold">
+                            Reject &amp; Block
                         </button>
                     </form>
                 </div>

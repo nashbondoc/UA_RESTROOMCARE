@@ -6,7 +6,15 @@ from django.urls import reverse
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 
-from core.models import RestroomLocation, RestroomReport, UserProfile, AuditLog, SuspiciousActivityLog, StoredFile
+from core.models import (
+    RestroomLocation,
+    RestroomReport,
+    UserProfile,
+    AuditLog,
+    SuspiciousActivityLog,
+    StoredFile,
+    DuplicateRegistrationRequest,
+)
 
 
 def create_test_image(name='test.jpg'):
@@ -169,11 +177,13 @@ class UARestroomCareSystemTests(TestCase):
         self.assertFalse(User.objects.filter(email='alice@gmail.com').exists())
 
     def test_duplicate_student_id_strictly_blocked(self):
-        """Once an ID's identity has been registered, that ID cannot be used to create another account."""
+        """Duplicate email or ID submissions never overwrite existing accounts; they route to Admin Verifications flagged as DUPLICATE ACCOUNT ATTEMPT."""
+        from django.core import mail
         test_front = create_test_image('front.jpg')
         test_back = create_test_image('back.jpg')
+        original_pw_hash = self.student_user.password
 
-        # Attempt to register with existing student_id '2024-00123'
+        # 1. Duplicate registration matching existing student_id '2024-00123'
         response = self.client.post(reverse('register'), {
             'role': 'student',
             'first_name': 'Imposter',
@@ -184,28 +194,64 @@ class UARestroomCareSystemTests(TestCase):
             'id_picture_back': test_back,
             'password': 'SecretPassword123!',
             'confirm_password': 'SecretPassword123!'
-        })
+        }, follow=True)
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Duplication")
         self.assertFalse(User.objects.filter(email='imposter@ua.edu.ph').exists())
+        self.student_user.refresh_from_db()
+        self.assertEqual(self.student_user.password, original_pw_hash)
+        dup1 = DuplicateRegistrationRequest.objects.get(existing_user=self.student_user, status='pending')
+        self.assertEqual(dup1.match_reason, 'student_id')
 
-        # Attempt with normalized format '202400123' without hyphen
-        test_front2 = create_test_image('front2.jpg')
-        test_back2 = create_test_image('back2.jpg')
+        # 2. Repeated attempt with normalized format '202400123' triggers SuspiciousActivityLog
         response2 = self.client.post(reverse('register'), {
             'role': 'student',
             'first_name': 'Imposter2',
             'last_name': 'User2',
             'email': 'imposter2@ua.edu.ph',
             'student_id': '202400123',  # Same normalized ID!
-            'id_picture': test_front2,
-            'id_picture_back': test_back2,
+            'id_picture': create_test_image('front2.jpg'),
+            'id_picture_back': create_test_image('back2.jpg'),
             'password': 'SecretPassword123!',
             'confirm_password': 'SecretPassword123!'
-        })
+        }, follow=True)
         self.assertEqual(response2.status_code, 200)
         self.assertContains(response2, "Duplication")
         self.assertFalse(User.objects.filter(email='imposter2@ua.edu.ph').exists())
+        self.assertTrue(SuspiciousActivityLog.objects.filter(user=self.student_user).exists())
+
+        # 3. Admin sees DUPLICATE ACCOUNT ATTEMPT in Verifications and can inspect ID photos
+        self.client.login(username='admin_boss', password='Password123!')
+        verif_page = self.client.get(reverse('admin_verifications'))
+        self.assertEqual(verif_page.status_code, 200)
+        self.assertContains(verif_page, 'DUPLICATE ACCOUNT ATTEMPT')
+        dup_img = self.client.get(reverse('duplicate_id_photo', args=[dup1.id, 'front']))
+        self.assertEqual(dup_img.status_code, 200)
+        self.assertEqual(dup_img['Content-Type'], 'image/jpeg')
+
+        # 4. Admin rejects dup1 -> original account untouched + security alert email sent
+        mail.outbox.clear()
+        rej_resp = self.client.post(reverse('verify_duplicate', args=[dup1.id, 'reject']))
+        self.assertRedirects(rej_resp, reverse('admin_verifications'))
+        dup1.refresh_from_db()
+        self.assertEqual(dup1.status, 'rejected')
+        self.student_user.refresh_from_db()
+        self.assertEqual(self.student_user.password, original_pw_hash)
+        self.assertTrue(AuditLog.objects.filter(action='Duplicate Account Rejected').exists())
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn(self.student_user.email, mail.outbox[0].to)
+
+        # 5. Admin approves dup2 (same email replacement) -> updates password + sends confirmation email
+        dup2 = DuplicateRegistrationRequest.objects.filter(existing_user=self.student_user, status='pending').first()
+        mail.outbox.clear()
+        app_resp = self.client.post(reverse('verify_duplicate', args=[dup2.id, 'approve']))
+        self.assertRedirects(app_resp, reverse('admin_verifications'))
+        dup2.refresh_from_db()
+        self.assertEqual(dup2.status, 'approved')
+        self.student_user.refresh_from_db()
+        self.assertTrue(self.student_user.check_password('SecretPassword123!'))
+        self.assertTrue(AuditLog.objects.filter(action='Duplicate Account Approved').exists())
+        self.assertEqual(len(mail.outbox), 1)
 
     @patch('core.views.parse_ocr_text')
     def test_registration_ocr_success_with_front_and_back_id(self, mock_ocr):
@@ -455,12 +501,66 @@ class UARestroomCareSystemTests(TestCase):
     # -------------------------------------------------------------
 
     def test_password_reset_requires_ua_institutional_email(self):
-        """Password reset rejects non-institutional emails and non-existing accounts."""
-        response = self.client.post(reverse('password_reset'), {
-            'email': 'hacker@external.com'
-        })
-        self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "@ua.edu.ph")
+        """Mobile Number SMS OTP recovery validates PH phone numbers, enforces strict 60s expiry, supports resend, and resets password."""
+        # Attach a registered PH mobile number to student_profile
+        self.student_profile.phone_number = '+639171234567'
+        self.student_profile.save()
+
+        # 1. Invalid phone format rejected
+        bad_fmt = self.client.post(reverse('password_reset'), {'phone_number': '12345'})
+        self.assertEqual(bad_fmt.status_code, 200)
+        self.assertContains(bad_fmt, "valid Philippine mobile number")
+
+        # 2. Unregistered mobile number rejected
+        unreg = self.client.post(reverse('password_reset'), {'phone_number': '09189998888'})
+        self.assertEqual(unreg.status_code, 200)
+        self.assertContains(unreg, "No registered Student or Faculty account")
+
+        # 3. Valid registered mobile (local 09 format) dispatches 6-digit OTP and redirects to verify page
+        captured = {}
+        def capture_sms(phone, code):
+            captured['phone'] = phone
+            captured['code'] = code
+            return {'sent': True, 'provider': 'test'}
+
+        with patch('core.views.send_sms_otp', side_effect=capture_sms):
+            req_resp = self.client.post(reverse('password_reset'), {'phone_number': '09171234567'})
+        self.assertRedirects(req_resp, reverse('password_reset_verify'))
+        self.assertEqual(captured['phone'], '+639171234567')
+        self.assertRegex(captured['code'], r'^\d{6}$')
+
+        # 4. Simulate expiry (> 60 seconds elapsed) -> strict rejection
+        import time as _time
+        future_ts = int(_time.time()) + 65
+        with patch('core.views.time.time', return_value=future_ts):
+            exp_resp = self.client.post(reverse('password_reset_verify'), {
+                'otp_code': captured['code'],
+                'new_password': 'NewStrongPassword123!',
+                'confirm_password': 'NewStrongPassword123!',
+            })
+        self.assertEqual(exp_resp.status_code, 200)
+        self.assertContains(exp_resp, "OTP expired after 1 minute. Please request a new code.")
+        self.student_user.refresh_from_db()
+        self.assertFalse(self.student_user.check_password('NewStrongPassword123!'))
+
+        # 5. Resend OTP after expiry generates a fresh valid 60s code
+        with patch('core.views.send_sms_otp', side_effect=capture_sms), \
+             patch('core.views.time.time', return_value=future_ts):
+            resend_resp = self.client.post(reverse('password_reset_resend'))
+        self.assertRedirects(resend_resp, reverse('password_reset_verify'))
+
+        # 6. Submitting valid 6-digit OTP within 60s resets password, invalidates OTP, and logs audit event
+        with patch('core.views.time.time', return_value=future_ts + 10):
+            ok_resp = self.client.post(reverse('password_reset_verify'), {
+                'otp_code': captured['code'],
+                'new_password': 'NewStrongPassword123!',
+                'confirm_password': 'NewStrongPassword123!',
+            })
+        self.assertRedirects(ok_resp, reverse('login'))
+        self.student_user.refresh_from_db()
+        self.assertTrue(self.student_user.check_password('NewStrongPassword123!'))
+        self.assertNotIn('sms_otp_reset', self.client.session)
+        self.assertTrue(AuditLog.objects.filter(action='Password Reset Completed (SMS OTP)', actor=self.student_user).exists())
 
     def test_login_does_not_rewrite_password_hash(self):
         """Logging in must not re-hash the password (would desync sessions across serverless instances)."""
@@ -792,7 +892,7 @@ class UARestroomCareSystemTests(TestCase):
                 description=f'Item {i}',
                 photo_data=b64,
             )
-        with self.assertNumQueries(6):
+        with self.assertNumQueries(7):
             admin_dash = self.client.get(reverse('admin_dashboard'))
         self.assertEqual(admin_dash.status_code, 200)
         self.assertContains(admin_dash, reverse('report_photo', args=[report.id]))

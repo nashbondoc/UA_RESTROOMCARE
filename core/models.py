@@ -16,6 +16,7 @@ class UserProfile(models.Model):
     
     # Student ID Verification Fields (Front: Photo/Name, Back: ID Number/Barcode)
     student_id = models.CharField(max_length=50, blank=True, null=True, unique=True)
+    phone_number = models.CharField(max_length=20, blank=True, null=True, db_index=True)
     id_picture = models.ImageField(upload_to='student_ids/', blank=True, null=True)  # Front
     id_picture_back = models.ImageField(upload_to='student_ids/', blank=True, null=True)  # Back
     id_picture_data = models.TextField(blank=True, null=True)  # Base64 Data URI (Front)
@@ -174,3 +175,34 @@ class StoredFile(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class DuplicateRegistrationRequest(models.Model):
+    """Stores a flagged duplicate registration attempt for manual Admin review without altering the existing account."""
+    STATUS_CHOICES = (
+        ('pending', 'Pending'),
+        ('approved', 'Approved'),
+        ('rejected', 'Rejected'),
+    )
+    existing_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='duplicate_requests')
+    match_reason = models.CharField(max_length=50, default='email')  # 'email', 'student_id', or 'both'
+    submitted_role = models.CharField(max_length=20, choices=UserProfile.ROLE_CHOICES, default='student')
+    submitted_first_name = models.CharField(max_length=30)
+    submitted_last_name = models.CharField(max_length=30)
+    submitted_email = models.EmailField()
+    submitted_student_id = models.CharField(max_length=50)
+    submitted_phone_number = models.CharField(max_length=20, blank=True, null=True)
+    submitted_password_hash = models.CharField(max_length=255)
+    id_picture_data = models.TextField(blank=True, null=True)
+    id_picture_back_data = models.TextField(blank=True, null=True)
+    ip_address = models.GenericIPAddressField(null=True, blank=True)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    @property
+    def submitted_full_name(self):
+        full = f"{self.submitted_first_name} {self.submitted_last_name}".strip()
+        return full or self.submitted_email
+
+    def __str__(self):
+        return f"Duplicate Attempt #{self.id} for {self.existing_user.email} ({self.status})"

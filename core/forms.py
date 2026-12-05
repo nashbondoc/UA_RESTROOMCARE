@@ -3,6 +3,7 @@ from django import forms
 from django.contrib.auth.models import User
 from django.contrib.auth.forms import PasswordResetForm
 from .models import RestroomReport, RestroomLocation, UserProfile
+from .utils import normalize_ph_phone
 
 
 PRIMARY_CATEGORY_CHOICES = [
@@ -104,6 +105,18 @@ class StudentRegistrationForm(forms.ModelForm):
             'placeholder': 'Student or Employee/Faculty ID Number'
         })
     )
+    phone_number = forms.CharField(
+        label="Mobile Number (for SMS OTP Recovery)",
+        max_length=20,
+        required=False,
+        widget=forms.TextInput(attrs={
+            'class': 'form-control form-control-water',
+            'placeholder': '09XXXXXXXXX or +639XXXXXXXXX',
+            'autocomplete': 'tel',
+            'inputmode': 'tel',
+        }),
+        help_text="Philippine mobile number used for 1-minute SMS OTP password recovery."
+    )
     id_picture = forms.ImageField(
         label="Student ID (Front)",
         required=True,
@@ -156,29 +169,25 @@ class StudentRegistrationForm(forms.ModelForm):
             raise forms.ValidationError("Registration is restricted to institutional email addresses ending with '@ua.edu.ph'.")
         if len(email) > 150:
             raise forms.ValidationError("This email address is too long to use as an account name.")
-        if User.objects.filter(email__iexact=email).exists() or User.objects.filter(username__iexact=email).exists():
-            raise forms.ValidationError("This school email is already registered. Please sign in or use password recovery.")
         return email
 
     def clean_student_id(self):
         student_id = self.cleaned_data.get('student_id', '').strip()
         if not student_id:
             raise forms.ValidationError("Student ID is required.")
-        
-        # Strict Duplication Prevention Check
         clean_target = re.sub(r'[^a-zA-Z0-9]', '', student_id).lower()
         if not clean_target:
             raise forms.ValidationError("Invalid Student ID format.")
-
-        for existing_id in UserProfile.objects.exclude(student_id__isnull=True).values_list('student_id', flat=True):
-            if existing_id:
-                existing_clean = re.sub(r'[^a-zA-Z0-9]', '', existing_id).lower()
-                if existing_clean == clean_target:
-                    raise forms.ValidationError(
-                        "Duplication Security Alert: An account with this Student ID has already been registered in the system. "
-                        "Each identity cannot be used to create another account."
-                    )
         return student_id
+
+    def clean_phone_number(self):
+        raw = self.cleaned_data.get('phone_number', '').strip()
+        if not raw:
+            return ''
+        norm = normalize_ph_phone(raw)
+        if not norm:
+            raise forms.ValidationError("Enter a valid Philippine mobile number (09XXXXXXXXX or +639XXXXXXXXX).")
+        return norm
 
     def clean(self):
         cleaned_data = super().clean()
@@ -207,3 +216,80 @@ class InstitutionalPasswordResetForm(PasswordResetForm):
         if not User.objects.filter(email__iexact=email).exists():
             raise forms.ValidationError("No registered account found with this institutional email.")
         return email
+
+
+class PhoneOTPRequestForm(forms.Form):
+    phone_number = forms.CharField(
+        label="Registered Philippine Mobile Number",
+        max_length=20,
+        required=True,
+        widget=forms.TextInput(attrs={
+            'class': 'form-control form-control-water border-start-0 ps-1',
+            'placeholder': '09XXXXXXXXX or +639XXXXXXXXX',
+            'autocomplete': 'tel',
+            'inputmode': 'tel',
+            'id': 'otp_phone_input',
+        })
+    )
+
+    def clean_phone_number(self):
+        raw = self.cleaned_data.get('phone_number', '').strip()
+        norm = normalize_ph_phone(raw)
+        if not norm:
+            raise forms.ValidationError("Please enter a valid Philippine mobile number (09XXXXXXXXX or +639XXXXXXXXX).")
+        return norm
+
+
+class PhoneOTPVerifyResetForm(forms.Form):
+    otp_code = forms.CharField(
+        label="6-Digit SMS Verification Code",
+        max_length=6,
+        min_length=6,
+        required=True,
+        widget=forms.TextInput(attrs={
+            'class': 'form-control form-control-water text-center fw-bold',
+            'placeholder': '000000',
+            'inputmode': 'numeric',
+            'autocomplete': 'one-time-code',
+            'maxlength': '6',
+            'pattern': '[0-9]{6}',
+            'id': 'otp_code_input',
+            'style': 'letter-spacing: 0.35em; font-size: 1.15rem;',
+        })
+    )
+    new_password = forms.CharField(
+        label="New Password",
+        min_length=6,
+        required=True,
+        widget=forms.PasswordInput(attrs={
+            'class': 'form-control form-control-water',
+            'placeholder': 'Create new password (min 6 characters)',
+            'autocomplete': 'new-password',
+            'id': 'otp_new_password',
+        })
+    )
+    confirm_password = forms.CharField(
+        label="Confirm New Password",
+        min_length=6,
+        required=True,
+        widget=forms.PasswordInput(attrs={
+            'class': 'form-control form-control-water',
+            'placeholder': 'Re-enter new password',
+            'autocomplete': 'new-password',
+            'id': 'otp_confirm_password',
+        })
+    )
+
+    def clean_otp_code(self):
+        code = re.sub(r'\s+', '', self.cleaned_data.get('otp_code', ''))
+        if not re.fullmatch(r'\d{6}', code):
+            raise forms.ValidationError("Please enter a valid 6-digit numeric OTP code.")
+        return code
+
+    def clean(self):
+        cleaned = super().clean()
+        pw1 = cleaned.get('new_password')
+        pw2 = cleaned.get('confirm_password')
+        if pw1 and pw2 and pw1 != pw2:
+            self.add_error('confirm_password', "Passwords do not match. Please enter the same password in both fields.")
+        return cleaned
