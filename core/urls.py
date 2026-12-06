@@ -17,6 +17,7 @@ urlpatterns = [
     # 3. Incident Reporting
     path('dashboard/', views.dashboard, name='dashboard'),
     path('submit/', views.submit_report, name='submit_report'),
+    path('report/', views.submit_report, name='report_station'),
     path('media-asset/report/<int:report_id>/photo/', views.report_photo_view, name='report_photo'),
     path('media-asset/profile/<int:profile_id>/id/<str:side>/', views.profile_id_photo_view, name='profile_id_photo'),
 
@@ -27,6 +28,7 @@ urlpatterns = [
     path('control-center/security-flags/', views.security_flags_view, name='security_flags'),
     path('control-center/qr-stations/', views.qr_stations_view, name='qr_stations'),
     path('control-center/qr-stations/add/', views.add_custom_restroom_qr, name='add_custom_restroom_qr'),
+    path('control-center/qr-stations/<int:loc_id>/delete/', views.delete_restroom_qr, name='delete_restroom_qr'),
     path('qr-verify/', views.qr_verify_view, name='qr_verify'),
     path('review-suspicious/<int:log_id>/', views.mark_suspicious_reviewed, name='mark_suspicious_reviewed'),
     path('audit-logs/', views.audit_logs_view, name='audit_logs'),

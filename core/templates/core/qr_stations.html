@@ -25,6 +25,26 @@
     }
     .qr-filter-pill:hover { border-color: #94a3b8; color: #1e3a8a; }
     .qr-filter-pill.is-active { background: #1e3a8a; border-color: #1e3a8a; color: #ffffff; }
+    .qr-delete-btn {
+        color: #be123c;
+        background: #ffffff;
+        border: 1px solid #cbd5e1;
+        font-weight: 600;
+        transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    .qr-delete-btn:hover, .qr-delete-btn:focus {
+        background: #fff1f2;
+        border-color: #fda4af;
+        color: #9f1239;
+    }
+    .qr-delete-btn:disabled { opacity: 0.6; cursor: wait; }
+    .qr-removed-banner {
+        background: #f8fafc;
+        border: 1px solid #cbd5e1;
+        border-left: 4px solid #1e3a8a;
+        color: #0f172a;
+        border-radius: 8px;
+    }
     .qr-poster-heading { display: none; }
 
     /* Clean print stylesheet for wall-posting (one poster per page) */
@@ -89,9 +109,11 @@
         <div class="d-flex flex-wrap gap-2 align-items-center" id="qrTypeFilters">
             <button type="button" class="qr-filter-pill is-active" data-type="all">All</button>
             {% for g in gender_choices %}<button type="button" class="qr-filter-pill" data-type="{{ g }}">{{ g }}</button>{% endfor %}
-            <span class="small text-muted ms-1"><span id="qrVisibleCount">{{ stations|length }}</span> of {{ stations|length }} stations</span>
+            <span class="small text-muted ms-1"><span id="qrVisibleCount">{{ stations|length }}</span> of <span id="qrTotalCount">{{ stations|length }}</span> stations</span>
         </div>
     </div>
+
+    <div id="qrStatusBannerHost" class="no-print"></div>
 
     <div class="row g-3 qr-grid" id="qrGrid">
         {% for s in stations %}
@@ -107,6 +129,11 @@
                 <div class="d-flex gap-2 flex-wrap justify-content-center mt-auto qr-actions">
                     <button type="button" class="btn btn-outline-secondary btn-sm qr-download-btn">Download PNG</button>
                     <button type="button" class="btn btn-outline-secondary btn-sm qr-print-btn">Print Single Poster</button>
+                    <button type="button" class="btn btn-sm qr-delete-btn"
+                            aria-label="Delete QR Station"
+                            data-delete-url="{% url 'delete_restroom_qr' s.id %}">
+                        <i class="bi bi-trash3 me-1"></i>Delete
+                    </button>
                 </div>
             </div>
         </div>
@@ -124,8 +151,31 @@ document.addEventListener('DOMContentLoaded', function () {
     const searchInput = document.getElementById('qrSearchInput');
     const typePills = Array.from(document.querySelectorAll('#qrTypeFilters .qr-filter-pill'));
     const visibleCount = document.getElementById('qrVisibleCount');
+    const totalCount = document.getElementById('qrTotalCount');
     const emptyMsg = document.getElementById('qrEmpty');
+    const statusBannerHost = document.getElementById('qrStatusBannerHost');
+    const csrfInput = document.querySelector('input[name="csrfmiddlewaretoken"]');
     let activeType = 'all';
+
+    function showDismissibleBanner(message, isError) {
+        if (!statusBannerHost) return;
+        statusBannerHost.innerHTML = '';
+        const div = document.createElement('div');
+        div.className = 'alert alert-dismissible fade show py-2 px-3 mb-3 d-flex align-items-center justify-content-between ' +
+            (isError ? 'alert-danger' : 'qr-removed-banner');
+        div.setAttribute('role', 'status');
+        const span = document.createElement('span');
+        span.className = 'small fw-semibold';
+        span.textContent = message;
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'btn-close';
+        closeBtn.setAttribute('data-bs-dismiss', 'alert');
+        closeBtn.setAttribute('aria-label', 'Close');
+        div.appendChild(span);
+        div.appendChild(closeBtn);
+        statusBannerHost.appendChild(div);
+    }
 
     function buildQr(text) {
         const qr = qrcode(0, 'M');
@@ -212,6 +262,42 @@ document.addEventListener('DOMContentLoaded', function () {
             col.classList.add('print-target');
             window.print();
         });
+        const delBtn = card.querySelector('.qr-delete-btn');
+        if (delBtn) {
+            delBtn.addEventListener('click', async () => {
+                const name = card.dataset.name;
+                const ok = window.confirm(
+                    `Delete QR station '${name}'? Existing incident reports will remain intact, and this QR poster will be removed from the active registry.`
+                );
+                if (!ok) return;
+                delBtn.disabled = true;
+                try {
+                    const resp = await fetch(delBtn.dataset.deleteUrl, {
+                        method: 'POST',
+                        headers: {
+                            'X-CSRFToken': csrfInput ? csrfInput.value : '',
+                            'X-Requested-With': 'XMLHttpRequest',
+                        },
+                        credentials: 'same-origin',
+                    });
+                    const data = await resp.json().catch(() => null);
+                    if (!resp.ok || !data || !data.ok) {
+                        delBtn.disabled = false;
+                        showDismissibleBanner((data && data.error) || 'Unable to remove QR station. Please try again.', true);
+                        return;
+                    }
+                    const idx = cols.indexOf(col);
+                    if (idx !== -1) cols.splice(idx, 1);
+                    col.remove();
+                    if (totalCount) totalCount.textContent = cols.length;
+                    applyFilters();
+                    showDismissibleBanner(data.message || `QR station removed: ${name}.`, false);
+                } catch (err) {
+                    delBtn.disabled = false;
+                    showDismissibleBanner('Network error while removing QR station. Please try again.', true);
+                }
+            });
+        }
     });
 
     document.getElementById('printAllBtn').addEventListener('click', () => {

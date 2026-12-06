@@ -56,9 +56,16 @@ from .utils import (
     send_sms_otp,
     send_institutional_security_email,
     ensure_default_restrooms,
+    active_restrooms_qs,
+    archive_restroom_location,
+    is_restroom_archived,
     restroom_display_name,
+    restroom_verified_label,
+    build_qr_url,
     build_qr_payload,
+    resolve_station_code,
     parse_qr_payload,
+    QR_ARCHIVED_SUFFIX,
     QR_INVALID_MESSAGE,
 )
 
@@ -227,6 +234,18 @@ def _log_failed_login(request, identifier, reason, user=None):
     )
 
 
+def _safe_next_url(request):
+    """Extract and validate a same-origin ?next= redirect target from POST or GET."""
+    candidate = (request.POST.get('next') or request.GET.get('next') or '').strip()
+    if candidate and url_has_allowed_host_and_scheme(
+        candidate,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return candidate
+    return ''
+
+
 def login_view(request):
     """
     Main Student / Faculty Login Portal.
@@ -234,19 +253,24 @@ def login_view(request):
     - Unregistered identifiers and wrong passwords are rejected immediately (no fallback / auto-create).
     - Non-admin roles must be is_active AND profile.is_verified before login() is called.
     - Admin accounts are bounced to the Admin Portal.
+    - Preserves validated ?next= redirects (e.g. external QR camera scan -> /report/?station=...).
     """
+    next_url = _safe_next_url(request)
+
     if request.user.is_authenticated:
         if is_admin(request.user):
             return redirect('admin_dashboard')
+        if next_url:
+            return redirect(next_url)
         return redirect('dashboard')
 
     if request.method != 'POST':
-        return render(request, 'core/login.html', {'form': AuthenticationForm()})
+        return render(request, 'core/login.html', {'form': AuthenticationForm(), 'next': next_url})
 
     form = AuthenticationForm(request, data=request.POST)
     identifier = request.POST.get('username', '').strip()
     password = request.POST.get('password', '')
-    ctx = {'form': form, 'entered_username': identifier}
+    ctx = {'form': form, 'entered_username': identifier, 'next': next_url}
 
     # Admin usernames are not valid student identifiers: detect correct admin credentials first.
     admin_candidate = User.objects.filter(
@@ -302,6 +326,8 @@ def login_view(request):
     login(request, user)
     log_audit_event(user, "Successful Sign-In", "Authenticated via Main Portal.", request)
     messages.success(request, f"Welcome back, {user.get_full_name() or user.username}!")
+    if next_url:
+        return redirect(next_url)
     return redirect('dashboard')
 
 
@@ -619,14 +645,33 @@ def register_view(request):
 def submit_report(request):
     """
     Incident Report Submission:
-    - User selects Restroom Location and Issue Category (Plumbing, Cleanliness, Supplies, Damaged Fixtures, Other).
+    - Restroom location is verified via official QR poster (?station= token or in-app Photo/Camera QR scanner).
+    - User selects Issue Category (Plumbing, Cleanliness, Supplies, Damaged Fixtures, Other).
     - User inputs detailed description.
     - User attaches required photo evidence (enctype="multipart/form-data").
     - User toggles Urgent flag for high-priority incidents.
     """
     ensure_default_restrooms()
+    active_qs = active_restrooms_qs().order_by('building', 'floor', 'room_number')
+    verified_station = None
+    station_error = ''
+
+    def _station_payload(loc):
+        return {
+            'id': loc.pk,
+            'name': restroom_display_name(loc),
+            'label': restroom_verified_label(loc),
+        }
+
     if request.method == 'POST':
         form = RestroomReportForm(request.POST, request.FILES)
+        form.fields['location'].queryset = active_qs
+        posted_loc_id = request.POST.get('location', '').strip()
+        if posted_loc_id.isdigit():
+            matched_loc = active_qs.filter(pk=int(posted_loc_id)).first()
+            if matched_loc is not None:
+                verified_station = _station_payload(matched_loc)
+
         if form.is_valid():
             location = form.cleaned_data['location']
             category = form.cleaned_data['category']
@@ -649,7 +694,12 @@ def submit_report(request):
                         f"Active Incident #{duplicate_report.id} was already reported for this facility. "
                         f"Current status: '{duplicate_report.status}'."
                     )
-                return render(request, 'core/submit_report.html', {'form': form})
+                return render(request, 'core/submit_report.html', {
+                    'form': form,
+                    'locations': active_qs,
+                    'verified_station': verified_station,
+                    'station_error': station_error,
+                })
 
             uploaded_photo = request.FILES.get('photo')
             photo_b64 = compress_image_to_base64(uploaded_photo) if uploaded_photo else ""
@@ -679,10 +729,24 @@ def submit_report(request):
         else:
             messages.error(request, "Please review the form. Ensure all required fields including photo evidence are provided.")
     else:
-        form = RestroomReportForm()
+        initial = {}
+        station_param = request.GET.get('station', '').strip()
+        if station_param:
+            loc = resolve_station_code(station_param)
+            if loc is not None:
+                initial['location'] = loc.pk
+                verified_station = _station_payload(loc)
+            else:
+                station_error = QR_INVALID_MESSAGE
+        form = RestroomReportForm(initial=initial)
+        form.fields['location'].queryset = active_qs
 
-    locations = RestroomLocation.objects.all().order_by('building', 'floor', 'room_number')
-    return render(request, 'core/submit_report.html', {'form': form, 'locations': locations})
+    return render(request, 'core/submit_report.html', {
+        'form': form,
+        'locations': active_qs,
+        'verified_station': verified_station,
+        'station_error': station_error,
+    })
 
 
 @login_required
@@ -782,13 +846,14 @@ def admin_dashboard(request):
 
 @login_required
 def qr_stations_view(request):
-    """Admin Printable Restroom QR Stations: every registry restroom with its tamper-evident UARC payload."""
+    """Admin Printable Restroom QR Stations: every active registry restroom with its protected report URL QR."""
     if not is_admin(request.user):
         messages.error(request, "Access denied. Administrative privileges required.")
         return redirect('dashboard')
 
     ensure_default_restrooms()
-    locations = RestroomLocation.objects.all().order_by('building', 'floor', 'room_number', 'gender')
+    locations = active_restrooms_qs().order_by('building', 'floor', 'room_number', 'gender')
+    report_path = reverse('report_station')
     stations = [
         {
             'id': loc.pk,
@@ -796,7 +861,7 @@ def qr_stations_view(request):
             'building': loc.building,
             'floor': loc.floor,
             'gender': loc.gender,
-            'payload': build_qr_payload(loc),
+            'payload': build_qr_url(request, loc, path=report_path),
         }
         for loc in locations
     ]
@@ -808,7 +873,7 @@ def qr_stations_view(request):
 
 @login_required
 def add_custom_restroom_qr(request):
-    """Admin quick-generator: persists a new RestroomLocation (no schema change) and returns to the QR grid."""
+    """Admin quick-generator: persists (or reactivates) a RestroomLocation and returns to the QR grid."""
     if not is_admin(request.user):
         messages.error(request, "Access denied. Administrative privileges required.")
         return redirect('dashboard')
@@ -830,9 +895,29 @@ def add_custom_restroom_qr(request):
             break
     building, floor = building[:100], (floor or 'Restroom')[:50]
 
-    loc, created = RestroomLocation.objects.get_or_create(
-        building=building, floor=floor, room_number='CUSTOM', gender=gender
-    )
+    # Reactivate an archived matching station if present, otherwise create a new active station
+    existing_active = active_restrooms_qs().filter(
+        building__iexact=building, floor__iexact=floor, gender=gender
+    ).first()
+    if existing_active is not None:
+        loc, created = existing_active, False
+    else:
+        archived_match = RestroomLocation.objects.filter(
+            building__iexact=building,
+            floor__iexact=floor,
+            gender=gender,
+            room_number__endswith=QR_ARCHIVED_SUFFIX,
+        ).first()
+        if archived_match is not None:
+            archived_match.room_number = archived_match.room_number[:-len(QR_ARCHIVED_SUFFIX)] or 'CUSTOM'
+            archived_match.save(update_fields=['room_number'])
+            loc, created = archived_match, True
+        else:
+            loc = RestroomLocation.objects.create(
+                building=building, floor=floor, room_number='CUSTOM', gender=gender
+            )
+            created = True
+
     if created:
         log_audit_event(
             request.user,
@@ -847,8 +932,37 @@ def add_custom_restroom_qr(request):
 
 
 @login_required
+def delete_restroom_qr(request, loc_id):
+    """Admin removal of a QR station from the active registry without deleting or breaking historical reports."""
+    is_ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+    if not is_admin(request.user):
+        if is_ajax:
+            return JsonResponse({'ok': False, 'error': "Access denied. Administrative privileges required."}, status=403)
+        messages.error(request, "Access denied. Administrative privileges required.")
+        return redirect('dashboard')
+    if request.method != 'POST':
+        return HttpResponseNotAllowed(['POST'])
+
+    loc = get_object_or_404(active_restrooms_qs(), pk=loc_id)
+    station_name = restroom_display_name(loc)
+    archive_restroom_location(loc)
+
+    log_audit_event(
+        request.user,
+        "Restroom QR Removed",
+        f"Removed QR station from active registry (historical reports preserved): {station_name} (ID {loc.pk}).",
+        request,
+    )
+    msg = f"QR station removed: {station_name}."
+    if is_ajax:
+        return JsonResponse({'ok': True, 'id': loc.pk, 'name': station_name, 'message': msg})
+    messages.info(request, msg)
+    return redirect('qr_stations')
+
+
+@login_required
 def qr_verify_view(request):
-    """Scanner endpoint: validates a decoded UARC payload against the shared restroom registry."""
+    """Scanner endpoint: validates a decoded QR URL or legacy UARC payload against the active restroom registry."""
     if request.method != 'POST':
         return HttpResponseNotAllowed(['POST'])
 
@@ -861,6 +975,7 @@ def qr_verify_view(request):
         'ok': True,
         'location_id': loc.pk,
         'name': restroom_display_name(loc),
+        'label': restroom_verified_label(loc),
         'category': category,
     })
 

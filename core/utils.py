@@ -6,6 +6,7 @@ import base64
 import hashlib
 import logging
 import unicodedata
+from urllib.parse import urlparse, parse_qs
 import requests
 from PIL import Image, ImageOps
 from django.conf import settings
@@ -16,10 +17,12 @@ from .models import RestroomReport, RestroomLocation, SuspiciousActivityLog, Aud
 
 
 # ---------------------------------------------------------------------------
-# Shared Restroom Registry + tamper-evident QR payloads (Admin generator <-> Scanner)
-# Payload format:  UARC|LOC:<location id>|NAME:<ascii restroom name>|CAT:<category or empty>|SIG:<hmac>
+# Shared Restroom Registry + tamper-evident QR URLs & legacy UARC payloads
+# Primary QR URL:  <scheme>://<host>/report/?station=<loc_id>-<hmac10>
+# Legacy payload:  UARC|LOC:<location id>|NAME:<ascii restroom name>|CAT:<category or empty>|SIG:<hmac>
 # ---------------------------------------------------------------------------
 QR_PREFIX = 'UARC'
+QR_ARCHIVED_SUFFIX = ' [Archived]'
 QR_VALID_CATEGORIES = ('Plumbing', 'Cleanliness', 'Supplies', 'Damaged Fixtures', 'Other')
 QR_INVALID_MESSAGE = "Invalid QR Code: Please scan or upload an official UA RESTROOMCARE poster."
 
@@ -42,9 +45,30 @@ DEFAULT_CAMPUS_RESTROOMS = [
 ]
 
 
+def active_restrooms_qs():
+    """Return active QR registry stations, excluding archived stations while preserving historical reports."""
+    return RestroomLocation.objects.exclude(room_number__endswith=QR_ARCHIVED_SUFFIX)
+
+
+def is_restroom_archived(loc):
+    return bool(loc and (loc.room_number or '').endswith(QR_ARCHIVED_SUFFIX))
+
+
+def archive_restroom_location(loc):
+    """Remove a restroom from the active QR registry without deleting the row or cascading historical reports."""
+    if not is_restroom_archived(loc):
+        base = (loc.room_number or 'STATION')[:50 - len(QR_ARCHIVED_SUFFIX)]
+        loc.room_number = f"{base}{QR_ARCHIVED_SUFFIX}"
+        loc.save(update_fields=['room_number'])
+    return loc
+
+
 def ensure_default_restrooms():
-    """Seed any missing default UA campus restrooms (no schema change; one query when already seeded)."""
-    existing = set(RestroomLocation.objects.values_list('building', 'floor', 'room_number', 'gender'))
+    """Seed any missing default UA campus restrooms (never re-seeds admin-removed archived defaults)."""
+    existing = set()
+    for (b, f, r, g) in RestroomLocation.objects.values_list('building', 'floor', 'room_number', 'gender'):
+        clean_r = r[:-len(QR_ARCHIVED_SUFFIX)] if r.endswith(QR_ARCHIVED_SUFFIX) else r
+        existing.add((b, f, clean_r, g))
     missing = [
         RestroomLocation(building=b, floor=f, room_number=r, gender=g)
         for (b, f, r, g) in DEFAULT_CAMPUS_RESTROOMS
@@ -56,8 +80,13 @@ def ensure_default_restrooms():
 
 
 def restroom_display_name(loc):
-    """Canonical restroom name shown on posters and in 'QR Verified Location: ...'."""
+    """Canonical restroom name shown on posters and in 'Verified Restroom Location: ...'."""
     return f"{loc.building} \u2013 {loc.floor} ({loc.gender})"
+
+
+def restroom_verified_label(loc):
+    """Locked badge label including exact station number."""
+    return f"{restroom_display_name(loc)} \u2022 Station #{loc.pk}"
 
 
 def _ascii_safe(text):
@@ -70,6 +99,39 @@ def _qr_signature(body):
     return digest[:12]
 
 
+def _station_signature(loc_id):
+    msg = f"UARC-STATION:{int(loc_id)}".encode('utf-8')
+    return hmac.new(settings.SECRET_KEY.encode('utf-8'), msg, hashlib.sha256).hexdigest()[:10]
+
+
+def build_station_code(loc):
+    """Tamper-evident query token for /report/?station=<id>-<hmac10>."""
+    return f"{loc.pk}-{_station_signature(loc.pk)}"
+
+
+def build_qr_url(request, loc, path='/report/'):
+    """Full protected report URL encoded into printable QR posters."""
+    scheme = request.scheme if request else 'https'
+    host = request.get_host() if request else 'ua-restroomcare.vercel.app'
+    return f"{scheme}://{host}{path}?station={build_station_code(loc)}"
+
+
+def resolve_station_code(code):
+    """Validate a ?station=<id>-<hmac10> token against active registry stations. Returns RestroomLocation or None."""
+    if not code or not isinstance(code, str):
+        return None
+    token = code.strip()
+    if '-' not in token:
+        return None
+    id_part, sig_part = token.split('-', 1)
+    if not id_part.isdigit() or not sig_part:
+        return None
+    loc_id = int(id_part)
+    if not hmac.compare_digest(_station_signature(loc_id), sig_part):
+        return None
+    return active_restrooms_qs().filter(pk=loc_id).first()
+
+
 def build_qr_payload(loc, category=''):
     category = category if category in QR_VALID_CATEGORIES else ''
     body = f"{QR_PREFIX}|LOC:{loc.pk}|NAME:{_ascii_safe(restroom_display_name(loc))}|CAT:{category}"
@@ -77,10 +139,35 @@ def build_qr_payload(loc, category=''):
 
 
 def parse_qr_payload(raw):
-    """Validate a scanned UARC payload. Returns (RestroomLocation, category) or None."""
+    """Validate either a full /report/?station=<code> QR URL or a legacy UARC|... payload.
+    Returns (RestroomLocation, category) for active stations only, or None."""
     if not raw or not isinstance(raw, str):
         return None
-    parts = raw.strip().split('|')
+    text = raw.strip()
+
+    # 1. Protected report URL format: https://<host>/report/?station=<id>-<hmac>
+    if text.startswith(('http://', 'https://', '/report', '/submit')):
+        try:
+            parsed = urlparse(text)
+        except ValueError:
+            return None
+        clean_path = parsed.path.rstrip('/')
+        if clean_path in ('/report', '/submit'):
+            qs = parse_qs(parsed.query)
+            station_vals = qs.get('station') or []
+            if len(station_vals) == 1:
+                loc = resolve_station_code(station_vals[0])
+                if loc is None:
+                    return None
+                cat_vals = qs.get('cat') or qs.get('category') or []
+                category = cat_vals[0].strip() if cat_vals else ''
+                if category and category not in QR_VALID_CATEGORIES:
+                    return None
+                return loc, category
+        return None
+
+    # 2. Legacy UARC|LOC:<id>|NAME:<name>|CAT:<cat>|SIG:<hmac> format
+    parts = text.split('|')
     if len(parts) != 5 or parts[0] != QR_PREFIX:
         return None
     loc_part, name_part, cat_part, sig_part = parts[1:]
@@ -97,7 +184,7 @@ def parse_qr_payload(raw):
     category = cat_part[4:]
     if category and category not in QR_VALID_CATEGORIES:
         return None
-    loc = RestroomLocation.objects.filter(pk=loc_id).first()
+    loc = active_restrooms_qs().filter(pk=loc_id).first()
     if loc is None:
         return None
     return loc, category

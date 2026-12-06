@@ -3,7 +3,7 @@
 {% block title %}Student & Faculty Portal — UA RESTROOMCARE{% endblock %}
 
 {% block content %}
-{% if request.path == '/' and not entered_username and not form.errors and not messages %}
+{% if request.path == '/' and not next and not entered_username and not form.errors and not messages %}
 <!-- ============================================================== -->
 <!-- INITIAL ROOT LANDING HERO SECTION (/)                          -->
 <!-- ============================================================== -->
@@ -87,7 +87,7 @@
 <!-- COMPACT STUDENT & FACULTY LOGIN CARD (/login/)                 -->
 <!-- ============================================================== -->
 <div id="student_login_card_section"
-    class="row justify-content-center my-2 my-md-3 {% if request.path == '/' and not entered_username and not form.errors and not messages %}d-none{% endif %}">
+    class="row justify-content-center my-2 my-md-3 {% if request.path == '/' and not next and not entered_username and not form.errors and not messages %}d-none{% endif %}">
     <div class="col-12 col-sm-10 col-md-8 col-lg-5 col-xl-4">
         <!-- Solid White Institutional Central Login Card -->
         <div class="glass-card-pro px-4 py-3 p-md-4 text-center">
@@ -114,6 +114,7 @@
             <form method="post" action="{% url 'login' %}" class="text-start" id="student_login_form"
                 onsubmit="return validateStudentLoginIdentifier(event)">
                 {% csrf_token %}
+                <input type="hidden" name="next" value="{{ next|default:'' }}">
 
                 <!-- @ua.edu.ph Email or Student ID -->
                 <div class="mb-2.5">

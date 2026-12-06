@@ -85,9 +85,35 @@
         border-left: 4px solid #1e3a8a;
         color: #0f172a;
         border-radius: 7px;
-        padding: 0.65rem 0.85rem;
-        font-size: 0.86rem;
+        padding: 0.72rem 0.9rem;
+        font-size: 0.87rem;
     }
+    .qr-required-banner {
+        background: #f1f5f9;
+        border: 1px solid #cbd5e1;
+        border-left: 4px solid #475569;
+        color: #1e293b;
+        border-radius: 7px;
+        padding: 0.68rem 0.88rem;
+        font-size: 0.85rem;
+    }
+    .qr-required-banner.qr-needs-attention {
+        background: #fff1f2;
+        border-color: #fecdd3;
+        border-left-color: #be123c;
+        color: #881337;
+    }
+    .qr-rescan-link {
+        color: #1e3a8a;
+        font-size: 0.78rem;
+        font-weight: 600;
+        text-decoration: underline;
+        background: transparent;
+        border: 0;
+        padding: 0;
+        cursor: pointer;
+    }
+    .qr-rescan-link:hover { color: #0f172a; }
     .qr-error-banner {
         background: #fff1f2;
         border: 1px solid #fecdd3;
@@ -138,22 +164,27 @@
                 </div>
             {% endif %}
 
-            <form method="post" enctype="multipart/form-data">
+            <form method="post" enctype="multipart/form-data" id="incident_report_form">
                 {% csrf_token %}
 
-                <!-- Authenticated Official UA Restroom QR Scanner (Photo & Live Camera) -->
+                <!-- Visually hidden underlying RestroomLocation field populated strictly by QR verification -->
+                <div class="d-none" aria-hidden="true">
+                    {{ form.location }}
+                </div>
+
+                <!-- Sole Location Source: Official UA Restroom QR Poster Verification -->
                 <div class="qr-scanner-box mb-4" id="ua_qr_scanner_panel">
                     <div class="d-flex align-items-start justify-content-between flex-wrap gap-2 mb-2">
                         <div>
                             <div class="d-flex align-items-center gap-2 mb-1">
                                 <span class="qr-scanner-badge">Official Station QR</span>
-                                <span class="fw-bold text-dark" style="font-size: 0.92rem;">Quick-Scan Restroom QR Poster</span>
+                                <span class="fw-bold text-dark" style="font-size: 0.92rem;">Quick-Scan Restroom QR Poster <span class="text-danger">*</span></span>
                             </div>
                             <p class="small text-muted mb-0">
-                                Scan or upload a photo of an official UA RESTROOMCARE wall poster to auto-fill the verified restroom location.
+                                Scan or upload a photo of the official UA RESTROOMCARE wall poster to lock in your verified restroom location.
                             </p>
                         </div>
-                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                        <div id="qr_action_buttons" class="d-flex align-items-center gap-2 flex-wrap {% if verified_station %}d-none{% endif %}">
                             <input type="file" id="qr_photo_upload" accept="image/*" class="d-none">
                             <button type="button" id="qr_photo_upload_btn" class="btn btn-qr-slate">
                                 <i class="bi bi-image me-1"></i> Upload QR Photo
@@ -182,24 +213,28 @@
                         Verifying QR code against UA Restroom Registry...
                     </div>
 
-                    <div id="qr_verified_banner" class="qr-verified-banner mt-3 d-none" role="status">
-                        <i class="bi bi-patch-check-fill me-1" style="color: #1e3a8a;"></i>
-                        <strong>QR Verified Location:</strong> <span id="qr_verified_name"></span>
+                    <!-- Unverified Location Required Notice -->
+                    <div id="qr_required_notice" class="qr-required-banner mt-3 {% if verified_station %}d-none{% endif %}" role="status">
+                        <i class="bi bi-qr-code me-1" style="color: #1e3a8a;"></i>
+                        <strong>Location Required:</strong> Scan or upload the restroom's official QR poster to verify your location before submitting.
                     </div>
 
-                    <div id="qr_error_alert" class="qr-error-banner mt-3 d-none" role="alert">
+                    <!-- Locked Verified Restroom Location Badge -->
+                    <div id="qr_verified_banner" class="qr-verified-banner mt-3 d-flex align-items-center justify-content-between flex-wrap gap-2 {% if not verified_station %}d-none{% endif %}" role="status">
+                        <div>
+                            <i class="bi bi-patch-check-fill me-1" style="color: #1e3a8a;"></i>
+                            <strong>Verified Restroom Location:</strong>
+                            <span id="qr_verified_name">{% if verified_station %}{{ verified_station.label }}{% endif %}</span>
+                        </div>
+                        <button type="button" id="qr_rescan_link" class="qr-rescan-link">
+                            Rescan / Upload Different QR
+                        </button>
+                    </div>
+
+                    <div id="qr_error_alert" class="qr-error-banner mt-3 {% if not station_error %}d-none{% endif %}" role="alert">
                         <i class="bi bi-exclamation-triangle-fill me-1"></i>
-                        <span id="qr_error_text">Invalid QR Code: Please scan or upload an official UA RESTROOMCARE poster.</span>
+                        <span id="qr_error_text">{{ station_error|default:"Invalid QR Code: Please scan or upload an official UA RESTROOMCARE poster." }}</span>
                     </div>
-                </div>
-
-                <!-- Restroom Location Select -->
-                <div class="mb-3">
-                    <label class="form-label small fw-semibold text-dark">
-                        Restroom Location <span class="text-danger">*</span>
-                    </label>
-                    {{ form.location }}
-                    <small class="d-block mt-1 text-muted">Select the campus building, floor, room number, and gender designation.</small>
                 </div>
 
                 <!-- Issue Category Select -->
@@ -277,10 +312,32 @@
         const videoEl = document.getElementById("qr_video");
 
         const statusEl = document.getElementById("qr_scanning_status");
+        const actionButtons = document.getElementById("qr_action_buttons");
+        const requiredNotice = document.getElementById("qr_required_notice");
         const verifiedBanner = document.getElementById("qr_verified_banner");
         const verifiedNameEl = document.getElementById("qr_verified_name");
+        const rescanLink = document.getElementById("qr_rescan_link");
+        const scannerPanel = document.getElementById("ua_qr_scanner_panel");
         const errorAlert = document.getElementById("qr_error_alert");
         const errorTextEl = document.getElementById("qr_error_text");
+
+        // Remove native required attribute from visually hidden select so custom QR lock handles validation cleanly
+        if (locationSelect) {
+            locationSelect.removeAttribute("required");
+        }
+
+        let isLocationVerified = Boolean(locationSelect && locationSelect.value && verifiedBanner && !verifiedBanner.classList.contains("d-none"));
+        window.__uaRestroomQrVerified = () => Boolean(isLocationVerified && locationSelect && locationSelect.value);
+        window.__uaPromptQrLocation = () => {
+            if (requiredNotice) {
+                requiredNotice.classList.remove("d-none");
+                requiredNotice.classList.add("qr-needs-attention");
+            }
+            if (actionButtons) actionButtons.classList.remove("d-none");
+            if (scannerPanel) {
+                scannerPanel.scrollIntoView({ behavior: "smooth", block: "center" });
+            }
+        };
 
         let activeStream = null;
         let scanRafId = null;
@@ -305,20 +362,27 @@
         }
 
         function showError(msg) {
-            if (verifiedBanner) verifiedBanner.classList.add("d-none");
             if (errorTextEl) errorTextEl.textContent = msg || INVALID_MSG;
             if (errorAlert) errorAlert.classList.remove("d-none");
+            if (!isLocationVerified && requiredNotice) {
+                requiredNotice.classList.remove("d-none");
+            }
         }
 
-        function showVerified(name) {
+        function showVerified(label) {
+            isLocationVerified = true;
             if (errorAlert) errorAlert.classList.add("d-none");
-            if (verifiedNameEl) verifiedNameEl.textContent = name;
+            if (requiredNotice) {
+                requiredNotice.classList.add("d-none");
+                requiredNotice.classList.remove("qr-needs-attention");
+            }
+            if (actionButtons) actionButtons.classList.add("d-none");
+            if (verifiedNameEl) verifiedNameEl.textContent = label;
             if (verifiedBanner) verifiedBanner.classList.remove("d-none");
         }
 
         function clearBanners() {
             if (errorAlert) errorAlert.classList.add("d-none");
-            if (verifiedBanner) verifiedBanner.classList.add("d-none");
         }
 
         function highlightSelect(el) {
@@ -411,7 +475,8 @@
                     }
                 }
 
-                showVerified(data.name);
+                const displayLabel = data.label || (data.name + " \u2022 Station #" + data.location_id);
+                showVerified(displayLabel);
                 if (fromCamera) stopCamera();
                 return true;
             } catch (err) {
@@ -578,12 +643,18 @@
             cameraStopBtn.addEventListener("click", stopCamera);
         }
 
-        if (locationSelect) {
-            locationSelect.addEventListener("change", (e) => {
-                // Only clear verified banner when changed manually by the user
-                if (e.isTrusted && verifiedBanner) {
-                    verifiedBanner.classList.add("d-none");
+        if (rescanLink) {
+            rescanLink.addEventListener("click", () => {
+                stopCamera();
+                isLocationVerified = false;
+                if (locationSelect) locationSelect.value = "";
+                if (verifiedBanner) verifiedBanner.classList.add("d-none");
+                if (errorAlert) errorAlert.classList.add("d-none");
+                if (requiredNotice) {
+                    requiredNotice.classList.remove("d-none");
+                    requiredNotice.classList.remove("qr-needs-attention");
                 }
+                if (actionButtons) actionButtons.classList.remove("d-none");
             });
         }
 
@@ -684,9 +755,16 @@
         });
     }
 
-    const reportForm = document.querySelector('form');
+    const reportForm = document.getElementById('incident_report_form') || document.querySelector('form');
     if (reportForm) {
         reportForm.addEventListener('submit', async function(e) {
+            if (typeof window.__uaRestroomQrVerified === 'function' && !window.__uaRestroomQrVerified()) {
+                e.preventDefault();
+                if (typeof window.__uaPromptQrLocation === 'function') {
+                    window.__uaPromptQrLocation();
+                }
+                return;
+            }
             if (isOptimizingPhoto) {
                 e.preventDefault();
                 const btn = reportForm.querySelector('button[type="submit"]');

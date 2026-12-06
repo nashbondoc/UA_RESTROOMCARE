@@ -1046,13 +1046,14 @@ class RestroomQRStationTests(TestCase):
         self.assertContains(resp, 'Campus Canteen / Cafeteria')
         self.assertContains(resp, 'Admin &amp; Faculty Lounge')
         self.assertContains(resp, 'All-Gender / PWD Accessible Restroom')
-        self.assertContains(resp, 'UARC|LOC:')
+        self.assertContains(resp, '/report/?station=')
         self.assertContains(resp, 'Download PNG')
         self.assertContains(resp, 'Print Single Poster')
         self.assertContains(resp, 'Print All QR Posters')
+        self.assertContains(resp, 'aria-label="Delete QR Station"')
 
     def test_add_custom_restroom_qr_syncs_with_scanner_and_report_form(self):
-        from core.utils import build_qr_payload, restroom_display_name
+        from core.utils import build_qr_payload, build_station_code, restroom_display_name, restroom_verified_label
 
         # Non-admin rejected
         self.client.login(username='qr_student@ua.edu.ph', password='Password123!')
@@ -1078,37 +1079,158 @@ class RestroomQRStationTests(TestCase):
         self.assertTrue(AuditLog.objects.filter(actor=self.admin_user, action='Restroom QR Created').exists())
         self.client.logout()
 
-        # Logged-in student sees custom restroom in submit_report and can verify its QR payload
+        # Logged-in student sees QR-locked report form (no manual Restroom Location label/helper)
         self.client.login(username='qr_student@ua.edu.ph', password='Password123!')
         form_resp = self.client.get(reverse('submit_report'))
         self.assertEqual(form_resp.status_code, 200)
-        self.assertContains(form_resp, 'Science Building')
+        self.assertNotContains(form_resp, 'Select the campus building, floor, room number, and gender designation.')
+        self.assertContains(form_resp, 'Location Required:')
         self.assertContains(form_resp, 'Upload QR Photo')
         self.assertContains(form_resp, 'Scan with Camera')
         self.assertContains(form_resp, reverse('qr_verify'))
 
-        payload = build_qr_payload(loc)
-        verify_resp = self.client.post(reverse('qr_verify'), {'payload': payload})
-        self.assertEqual(verify_resp.status_code, 200)
-        data = verify_resp.json()
-        self.assertTrue(data['ok'])
-        self.assertEqual(data['location_id'], loc.pk)
-        self.assertEqual(data['name'], restroom_display_name(loc))
-        self.assertEqual(data['category'], '')
+        # Both full protected report URL and legacy UARC|... payload verify cleanly
+        url_payload = f"https://ua-restroomcare.vercel.app/report/?station={build_station_code(loc)}"
+        for payload in (url_payload, build_qr_payload(loc)):
+            verify_resp = self.client.post(reverse('qr_verify'), {'payload': payload})
+            self.assertEqual(verify_resp.status_code, 200)
+            data = verify_resp.json()
+            self.assertTrue(data['ok'])
+            self.assertEqual(data['location_id'], loc.pk)
+            self.assertEqual(data['name'], restroom_display_name(loc))
+            self.assertEqual(data['label'], restroom_verified_label(loc))
+            self.assertEqual(data['category'], '')
+
+    def test_delete_qr_station_preserves_historical_reports_and_syncs_registry(self):
+        from core.utils import (
+            QR_INVALID_MESSAGE,
+            build_qr_payload,
+            build_station_code,
+            ensure_default_restrooms,
+            restroom_display_name,
+        )
+
+        ensure_default_restrooms()
+        loc = RestroomLocation.objects.get(room_number='CIT-RR')
+        station_name = restroom_display_name(loc)
+        station_url = f"https://ua-restroomcare.vercel.app/report/?station={build_station_code(loc)}"
+        legacy_payload = build_qr_payload(loc)
+
+        # Create a historical incident report tied to this station
+        historical = RestroomReport.objects.create(
+            user=self.student_user,
+            location=loc,
+            category='Plumbing',
+            description='Historical sink leak before QR station removal.',
+        )
+
+        # Non-admin cannot delete station
+        self.client.login(username='qr_student@ua.edu.ph', password='Password123!')
+        stu_del = self.client.post(
+            reverse('delete_restroom_qr', args=[loc.pk]),
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(stu_del.status_code, 403)
+        self.client.logout()
+
+        # Admin removes station via AJAX POST
+        self.client.login(username='qr_admin', password='Password123!')
+        del_resp = self.client.post(
+            reverse('delete_restroom_qr', args=[loc.pk]),
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(del_resp.status_code, 200)
+        self.assertEqual(del_resp.json()['ok'], True)
+        self.assertEqual(del_resp.json()['message'], f"QR station removed: {station_name}.")
+        self.assertTrue(AuditLog.objects.filter(actor=self.admin_user, action='Restroom QR Removed').exists())
+
+        # Historical incident report and underlying RestroomLocation row remain 100% intact
+        self.assertTrue(RestroomReport.objects.filter(pk=historical.pk).exists())
+        historical.refresh_from_db()
+        self.assertEqual(historical.location.building, 'College of Information Technology (CIT) Wing')
+
+        # Removed station does NOT reappear in Admin QR Stations and is NOT re-seeded
+        self.assertEqual(ensure_default_restrooms(), 0)
+        grid_resp = self.client.get(reverse('qr_stations'))
+        self.assertNotContains(grid_resp, f'data-id="{loc.pk}"')
+        self.client.logout()
+
+        # Removed station is immediately rejected by both /qr-verify/ and /report/?station=
+        self.client.login(username='qr_student@ua.edu.ph', password='Password123!')
+        for dead_payload in (station_url, legacy_payload):
+            v = self.client.post(reverse('qr_verify'), {'payload': dead_payload})
+            self.assertEqual(v.status_code, 400)
+            self.assertEqual(v.json(), {'ok': False, 'error': QR_INVALID_MESSAGE})
+        report_get = self.client.get(f"{reverse('report_station')}?station={build_station_code(loc)}")
+        self.assertEqual(report_get.status_code, 200)
+        self.assertContains(report_get, QR_INVALID_MESSAGE)
+
+    def test_external_camera_scan_login_next_redirect_auto_verifies_station(self):
+        from urllib.parse import quote
+        from core.utils import build_station_code, ensure_default_restrooms, restroom_verified_label
+
+        ensure_default_restrooms()
+        loc = RestroomLocation.objects.get(room_number='MB-1F-M')
+        code = build_station_code(loc)
+        target_path = f"{reverse('report_station')}?station={code}"
+
+        # 1. Unauthenticated phone camera scan redirects to login preserving ?next=/report/?station=...
+        unauth = self.client.get(target_path)
+        expected_login_url = f"{reverse('login')}?next={quote(target_path, safe='/')}"
+        self.assertRedirects(unauth, expected_login_url)
+
+        # 2. Login page shows Student/Faculty card immediately (not hidden hero) with hidden next input
+        login_page = self.client.get(expected_login_url)
+        self.assertEqual(login_page.status_code, 200)
+        self.assertNotContains(login_page, 'id="landing_hero_section"')
+        self.assertContains(login_page, f'name="next" value="{target_path}"')
+
+        # 3. Successful Student login redirects directly back to /report/?station=<code>
+        login_post = self.client.post(reverse('login'), {
+            'username': 'qr_student@ua.edu.ph',
+            'password': 'Password123!',
+            'next': target_path,
+        })
+        self.assertRedirects(login_post, target_path)
+
+        # 4. Following the redirect auto-populates and locks the verified restroom station
+        report_page = self.client.get(target_path)
+        self.assertEqual(report_page.status_code, 200)
+        self.assertContains(report_page, 'Verified Restroom Location:')
+        self.assertContains(report_page, restroom_verified_label(loc))
+        self.assertContains(report_page, 'Rescan / Upload Different QR')
+        self.assertEqual(report_page.context['verified_station']['id'], loc.pk)
+        self.client.logout()
+
+        # 5. External unsafe ?next= URL is ignored and redirected safely to dashboard
+        unsafe_login = self.client.post(reverse('login'), {
+            'username': 'qr_student@ua.edu.ph',
+            'password': 'Password123!',
+            'next': 'https://evil.example.com/phish',
+        })
+        self.assertRedirects(unsafe_login, reverse('dashboard'))
 
     def test_qr_verify_requires_login_and_rejects_invalid_or_tampered_codes(self):
-        from core.utils import QR_INVALID_MESSAGE, build_qr_payload, ensure_default_restrooms, restroom_display_name
+        from core.utils import (
+            QR_INVALID_MESSAGE,
+            build_qr_payload,
+            build_station_code,
+            ensure_default_restrooms,
+            restroom_display_name,
+            restroom_verified_label,
+        )
 
         ensure_default_restrooms()
         loc = RestroomLocation.objects.first()
         valid_payload = build_qr_payload(loc, category='Plumbing')
+        valid_url = f"https://ua-restroomcare.vercel.app/report/?station={build_station_code(loc)}"
 
         # Unauthenticated POST must redirect to login
         unauth = self.client.post(reverse('qr_verify'), {'payload': valid_payload})
         self.assertEqual(unauth.status_code, 302)
         self.assertIn(reverse('login'), unauth.url)
 
-        # Authenticated student verifies valid payload with category
+        # Authenticated student verifies valid legacy payload with category AND new URL format
         self.client.login(username='qr_student@ua.edu.ph', password='Password123!')
         ok_resp = self.client.post(reverse('qr_verify'), {'payload': valid_payload})
         self.assertEqual(ok_resp.status_code, 200)
@@ -1116,18 +1238,27 @@ class RestroomQRStationTests(TestCase):
             'ok': True,
             'location_id': loc.pk,
             'name': restroom_display_name(loc),
+            'label': restroom_verified_label(loc),
             'category': 'Plumbing',
         })
 
-        # Invalid, external, and tampered payloads strictly rejected with exact institutional message
+        ok_url_resp = self.client.post(reverse('qr_verify'), {'payload': valid_url})
+        self.assertEqual(ok_url_resp.status_code, 200)
+        self.assertEqual(ok_url_resp.json()['location_id'], loc.pk)
+
+        # Invalid, external, unsigned, and tampered payloads strictly rejected with exact institutional message
         tampered_sig = valid_payload[:-4] + ('0000' if not valid_payload.endswith('0000') else '1111')
         tampered_loc = valid_payload.replace(f'LOC:{loc.pk}', f'LOC:{loc.pk + 999}')
+        tampered_url = f"https://ua-restroomcare.vercel.app/report/?station={loc.pk}-0000000000"
+        unsigned_url = f"https://ua-restroomcare.vercel.app/report/?station={loc.pk}"
         bad_payloads = [
             '',
             'https://example.com/random-qr',
             'UARC|LOC:999999|NAME:Fake|CAT:|SIG:deadbeef1234',
             tampered_sig,
             tampered_loc,
+            tampered_url,
+            unsigned_url,
         ]
         for bad in bad_payloads:
             resp = self.client.post(reverse('qr_verify'), {'payload': bad})
