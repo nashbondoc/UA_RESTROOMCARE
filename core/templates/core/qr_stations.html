@@ -1,0 +1,254 @@
+{% extends 'core/base.html' %}
+{% load static %}
+{% block title %}Restroom QR Stations — UA RESTROOMCARE{% endblock %}
+
+{% block extra_head %}
+<style>
+    .qr-card {
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        padding: 1rem;
+        transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s ease, border-color 0.25s ease;
+    }
+    .qr-card:hover { transform: translateY(-2px); border-color: #94a3b8 !important; }
+    .qr-card.qr-focus { border-color: #1e3a8a !important; box-shadow: 0 0 0 3px rgba(30, 58, 138, 0.18); }
+    .qr-canvas { width: 100%; max-width: 210px; height: auto; image-rendering: pixelated; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 6px; }
+    .qr-card-title { font-size: 0.86rem; font-weight: 700; color: #0f172a; margin: 0.65rem 0 0.15rem; line-height: 1.3; }
+    .qr-card-sub { font-size: 0.74rem; color: #64748b; margin-bottom: 0.6rem; }
+    .qr-filter-pill {
+        padding: 0.35rem 0.85rem; border-radius: 999px; border: 1px solid #cbd5e1; background: #ffffff;
+        color: #334155; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+        transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .qr-filter-pill:hover { border-color: #94a3b8; color: #1e3a8a; }
+    .qr-filter-pill.is-active { background: #1e3a8a; border-color: #1e3a8a; color: #ffffff; }
+    .qr-poster-heading { display: none; }
+
+    /* Clean print stylesheet for wall-posting (one poster per page) */
+    @media print {
+        @page { margin: 12mm; }
+        body::before, body::after { display: none !important; }
+        .admin-sidebar, .admin-topbar, footer, .no-print, .alert, .admin-backdrop { display: none !important; }
+        .admin-shell, .admin-main, .admin-content, .admin-dashboard-container { display: block !important; padding: 0 !important; background: #fff !important; border: 0 !important; box-shadow: none !important; }
+        .qr-grid > [class*="col"] { width: 100% !important; max-width: 100% !important; flex: 0 0 100% !important; page-break-after: always; break-after: page; padding: 0 !important; }
+        .qr-card { border: 0 !important; box-shadow: none !important; transform: none !important; justify-content: center; min-height: 92vh; }
+        .qr-card .qr-canvas { max-width: 13cm; border: 0; }
+        .qr-poster-heading { display: block; font-size: 22pt; font-weight: 800; color: #1e3a8a; margin-bottom: 4mm; }
+        .qr-poster-sub { display: block !important; font-size: 13pt; color: #334155; margin-bottom: 8mm; }
+        .qr-card-title { font-size: 20pt; margin-top: 8mm; }
+        .qr-card-sub { font-size: 12pt; }
+        .qr-card .qr-actions { display: none !important; }
+        body.print-single .qr-grid > [class*="col"]:not(.print-target) { display: none !important; }
+    }
+    .qr-poster-sub { display: none; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="admin-dashboard-container mb-4">
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-3 mb-4 no-print">
+        <div>
+            <h2 class="fw-bold mb-0 text-dark">Restroom QR Stations</h2>
+            <p class="small mb-0 text-muted">Printable, tamper-evident QR posters that auto-fill the exact restroom in the Student &amp; Faculty report scanner</p>
+        </div>
+        <div class="d-flex gap-2 flex-wrap">
+            <button type="button" class="btn btn-blue-signin btn-sm px-3" id="printAllBtn">Print All QR Posters</button>
+        </div>
+    </div>
+
+    <!-- Add Custom Restroom QR -->
+    <div class="glass-card-pro p-3 p-md-4 mb-4 no-print">
+        <h6 class="fw-bold text-dark mb-1">Add Custom Restroom QR</h6>
+        <p class="small text-muted mb-3">Creates a new restroom in the shared registry and immediately generates its matching QR card.</p>
+        <form method="post" action="{% url 'add_custom_restroom_qr' %}" class="row g-2 align-items-end">
+            {% csrf_token %}
+            <div class="col-12 col-md-6">
+                <label class="form-label small fw-semibold text-dark mb-1" for="customBuildingFloor">Building / Floor Name</label>
+                <input type="text" id="customBuildingFloor" name="building_floor" maxlength="150" required
+                       class="form-control form-control-water" placeholder="e.g. Science Building - 3rd Floor">
+            </div>
+            <div class="col-12 col-sm-6 col-md-3">
+                <label class="form-label small fw-semibold text-dark mb-1" for="customRestroomType">Restroom Type</label>
+                <select id="customRestroomType" name="restroom_type" required class="form-select form-control-water">
+                    {% for g in gender_choices %}<option value="{{ g }}">{{ g }}</option>{% endfor %}
+                </select>
+            </div>
+            <div class="col-12 col-sm-6 col-md-3 d-grid">
+                <button type="submit" class="btn btn-blue-signin">+ Add Restroom QR</button>
+            </div>
+        </form>
+    </div>
+
+    <!-- Search / Filter -->
+    <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3 no-print">
+        <input type="search" id="qrSearchInput" class="form-control form-control-water" style="max-width: 360px;"
+               placeholder="Search restroom, building, or floor...">
+        <div class="d-flex flex-wrap gap-2 align-items-center" id="qrTypeFilters">
+            <button type="button" class="qr-filter-pill is-active" data-type="all">All</button>
+            {% for g in gender_choices %}<button type="button" class="qr-filter-pill" data-type="{{ g }}">{{ g }}</button>{% endfor %}
+            <span class="small text-muted ms-1"><span id="qrVisibleCount">{{ stations|length }}</span> of {{ stations|length }} stations</span>
+        </div>
+    </div>
+
+    <div class="row g-3 qr-grid" id="qrGrid">
+        {% for s in stations %}
+        <div class="col-12 col-sm-6 col-lg-4 col-xl-3 qr-col"
+             data-id="{{ s.id }}" data-gender="{{ s.gender }}"
+             data-search="{{ s.name|lower }} {{ s.building|lower }} {{ s.floor|lower }}">
+            <div class="glass-card-pro qr-card" data-payload="{{ s.payload }}" data-name="{{ s.name }}">
+                <span class="qr-poster-heading">UA RESTROOMCARE</span>
+                <span class="qr-poster-sub">Scan to report a restroom issue</span>
+                <canvas class="qr-canvas" width="210" height="210" aria-label="QR code for {{ s.name }}"></canvas>
+                <div class="qr-card-title">{{ s.name }}</div>
+                <div class="qr-card-sub">{{ s.gender }} &bull; Station #{{ s.id }}</div>
+                <div class="d-flex gap-2 flex-wrap justify-content-center mt-auto qr-actions">
+                    <button type="button" class="btn btn-outline-secondary btn-sm qr-download-btn">Download PNG</button>
+                    <button type="button" class="btn btn-outline-secondary btn-sm qr-print-btn">Print Single Poster</button>
+                </div>
+            </div>
+        </div>
+        {% endfor %}
+    </div>
+    <div id="qrEmpty" class="text-center text-muted py-5 d-none no-print">No restroom QR stations match your search.</div>
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    const cols = Array.from(document.querySelectorAll('#qrGrid .qr-col'));
+    const searchInput = document.getElementById('qrSearchInput');
+    const typePills = Array.from(document.querySelectorAll('#qrTypeFilters .qr-filter-pill'));
+    const visibleCount = document.getElementById('qrVisibleCount');
+    const emptyMsg = document.getElementById('qrEmpty');
+    let activeType = 'all';
+
+    function buildQr(text) {
+        const qr = qrcode(0, 'M');
+        qr.addData(text);
+        qr.make();
+        return qr;
+    }
+
+    function paintQr(ctx, qr, x, y, size) {
+        const n = qr.getModuleCount();
+        const margin = 4;
+        const cell = size / (n + margin * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(x, y, size, size);
+        ctx.fillStyle = '#0f172a';
+        for (let r = 0; r < n; r++) {
+            for (let c = 0; c < n; c++) {
+                if (qr.isDark(r, c)) {
+                    ctx.fillRect(x + (c + margin) * cell, y + (r + margin) * cell, Math.ceil(cell), Math.ceil(cell));
+                }
+            }
+        }
+    }
+
+    function drawCardQr(card) {
+        const canvas = card.querySelector('.qr-canvas');
+        const qr = buildQr(card.dataset.payload);
+        const size = 420;
+        canvas.width = size; canvas.height = size;
+        paintQr(canvas.getContext('2d'), qr, 0, 0, size);
+    }
+
+    function wrapText(ctx, text, maxWidth) {
+        const words = text.split(' ');
+        const lines = []; let line = '';
+        words.forEach(w => {
+            const test = line ? line + ' ' + w : w;
+            if (ctx.measureText(test).width > maxWidth && line) { lines.push(line); line = w; } else { line = test; }
+        });
+        if (line) lines.push(line);
+        return lines;
+    }
+
+    function downloadPoster(card) {
+        const W = 1000, H = 1300;
+        const canvas = document.createElement('canvas');
+        canvas.width = W; canvas.height = H;
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+        ctx.fillStyle = '#1e3a8a'; ctx.fillRect(0, 0, W, 14);
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#1e3a8a'; ctx.font = '800 64px Arial, sans-serif';
+        ctx.fillText('UA RESTROOMCARE', W / 2, 130);
+        ctx.fillStyle = '#334155'; ctx.font = '500 34px Arial, sans-serif';
+        ctx.fillText('Scan to report a restroom issue', W / 2, 190);
+        paintQr(ctx, buildQr(card.dataset.payload), 130, 250, 740);
+        ctx.fillStyle = '#0f172a'; ctx.font = '700 46px Arial, sans-serif';
+        const lines = wrapText(ctx, card.dataset.name, W - 140);
+        lines.forEach((l, i) => ctx.fillText(l, W / 2, 1080 + i * 58));
+        ctx.fillStyle = '#64748b'; ctx.font = '500 28px Arial, sans-serif';
+        ctx.fillText('Official University of the Assumption Restroom Station', W / 2, H - 50);
+        canvas.toBlob(function (blob) {
+            const a = document.createElement('a');
+            const slug = card.dataset.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+            a.href = URL.createObjectURL(blob);
+            a.download = 'ua-restroomcare-qr-' + slug + '.png';
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        }, 'image/png');
+    }
+
+    function cleanupPrint() {
+        document.body.classList.remove('print-single');
+        cols.forEach(c => c.classList.remove('print-target'));
+    }
+    window.addEventListener('afterprint', cleanupPrint);
+
+    cols.forEach(col => {
+        const card = col.querySelector('.qr-card');
+        drawCardQr(card);
+        card.querySelector('.qr-download-btn').addEventListener('click', () => downloadPoster(card));
+        card.querySelector('.qr-print-btn').addEventListener('click', () => {
+            document.body.classList.add('print-single');
+            col.classList.add('print-target');
+            window.print();
+        });
+    });
+
+    document.getElementById('printAllBtn').addEventListener('click', () => {
+        cleanupPrint();
+        window.print();
+    });
+
+    function applyFilters() {
+        const q = (searchInput.value || '').trim().toLowerCase();
+        let shown = 0;
+        cols.forEach(col => {
+            const okType = activeType === 'all' || col.dataset.gender === activeType;
+            const okText = !q || col.dataset.search.includes(q);
+            const show = okType && okText;
+            col.classList.toggle('d-none', !show);
+            if (show) shown += 1;
+        });
+        visibleCount.textContent = shown;
+        emptyMsg.classList.toggle('d-none', shown !== 0);
+    }
+    searchInput.addEventListener('input', applyFilters);
+    typePills.forEach(p => p.addEventListener('click', () => {
+        activeType = p.dataset.type;
+        typePills.forEach(x => x.classList.toggle('is-active', x === p));
+        applyFilters();
+    }));
+
+    const focusId = new URLSearchParams(window.location.search).get('focus');
+    if (focusId) {
+        const target = cols.find(c => c.dataset.id === focusId);
+        if (target) {
+            const card = target.querySelector('.qr-card');
+            card.classList.add('qr-focus');
+            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+    }
+});
+</script>
+{% endblock %}
+

@@ -991,3 +991,145 @@ class FacultyRegistrationTests(TestCase):
         self.client.logout()
         resp = self.client.post(reverse('login'), {'username': 'maria.santos@ua.edu.ph', 'password': 'SecretPassword123!'})
         self.assertTrue(resp.wsgi_request.user.is_authenticated)
+
+
+
+class RestroomQRStationTests(TestCase):
+    """Admin Printable Restroom QR Stations & authenticated Student/Faculty QR Scanner sync tests."""
+
+    def setUp(self):
+        self.admin_user = User.objects.create_superuser(
+            username='qr_admin', email='qr_admin@ua.edu.ph', password='Password123!'
+        )
+        UserProfile.objects.create(user=self.admin_user, role='admin', is_verified=True)
+
+        self.student_user = User.objects.create_user(
+            username='qr_student@ua.edu.ph', email='qr_student@ua.edu.ph', password='Password123!'
+        )
+        UserProfile.objects.create(
+            user=self.student_user, role='student', student_id='2025009999', is_verified=True
+        )
+
+    def test_default_restrooms_seeding_is_comprehensive_and_idempotent(self):
+        from core.utils import DEFAULT_CAMPUS_RESTROOMS, ensure_default_restrooms
+
+        created_first = ensure_default_restrooms()
+        self.assertEqual(created_first, len(DEFAULT_CAMPUS_RESTROOMS))
+        self.assertEqual(RestroomLocation.objects.count(), len(DEFAULT_CAMPUS_RESTROOMS))
+
+        # Repeat call inserts nothing
+        created_second = ensure_default_restrooms()
+        self.assertEqual(created_second, 0)
+        self.assertEqual(RestroomLocation.objects.count(), len(DEFAULT_CAMPUS_RESTROOMS))
+
+    def test_qr_stations_admin_rbac_and_registry_render(self):
+        # Unauthenticated redirects to login
+        unauth = self.client.get(reverse('qr_stations'))
+        self.assertRedirects(unauth, f"{reverse('login')}?next={reverse('qr_stations')}")
+
+        # Student cannot access Admin QR Stations
+        self.client.login(username='qr_student@ua.edu.ph', password='Password123!')
+        stu_resp = self.client.get(reverse('qr_stations'))
+        self.assertRedirects(stu_resp, reverse('dashboard'))
+        self.client.logout()
+
+        # Admin sees comprehensive seeded UA campus restrooms & signed payloads
+        self.client.login(username='qr_admin', password='Password123!')
+        resp = self.client.get(reverse('qr_stations'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Restroom QR Stations')
+        self.assertContains(resp, 'Main Building')
+        self.assertContains(resp, 'St. Thomas Aquinas Building')
+        self.assertContains(resp, 'College of Information Technology (CIT) Wing')
+        self.assertContains(resp, 'University Library')
+        self.assertContains(resp, 'University Gymnasium / Covered Court')
+        self.assertContains(resp, 'Campus Canteen / Cafeteria')
+        self.assertContains(resp, 'Admin &amp; Faculty Lounge')
+        self.assertContains(resp, 'All-Gender / PWD Accessible Restroom')
+        self.assertContains(resp, 'UARC|LOC:')
+        self.assertContains(resp, 'Download PNG')
+        self.assertContains(resp, 'Print Single Poster')
+        self.assertContains(resp, 'Print All QR Posters')
+
+    def test_add_custom_restroom_qr_syncs_with_scanner_and_report_form(self):
+        from core.utils import build_qr_payload, restroom_display_name
+
+        # Non-admin rejected
+        self.client.login(username='qr_student@ua.edu.ph', password='Password123!')
+        stu_post = self.client.post(reverse('add_custom_restroom_qr'), {
+            'building_floor': 'Engineering Wing - 4th Floor',
+            'restroom_type': 'Male',
+        })
+        self.assertRedirects(stu_post, reverse('dashboard'))
+        self.assertFalse(RestroomLocation.objects.filter(building='Engineering Wing').exists())
+        self.client.logout()
+
+        # Admin GET not allowed
+        self.client.login(username='qr_admin', password='Password123!')
+        self.assertEqual(self.client.get(reverse('add_custom_restroom_qr')).status_code, 405)
+
+        # Admin POST creates restroom, logs audit event, and redirects with ?focus=<id>
+        post_resp = self.client.post(reverse('add_custom_restroom_qr'), {
+            'building_floor': 'Science Building - 3rd Floor',
+            'restroom_type': 'Female',
+        })
+        loc = RestroomLocation.objects.get(building='Science Building', floor='3rd Floor', gender='Female')
+        self.assertRedirects(post_resp, f"{reverse('qr_stations')}?focus={loc.pk}")
+        self.assertTrue(AuditLog.objects.filter(actor=self.admin_user, action='Restroom QR Created').exists())
+        self.client.logout()
+
+        # Logged-in student sees custom restroom in submit_report and can verify its QR payload
+        self.client.login(username='qr_student@ua.edu.ph', password='Password123!')
+        form_resp = self.client.get(reverse('submit_report'))
+        self.assertEqual(form_resp.status_code, 200)
+        self.assertContains(form_resp, 'Science Building')
+        self.assertContains(form_resp, 'Upload QR Photo')
+        self.assertContains(form_resp, 'Scan with Camera')
+        self.assertContains(form_resp, reverse('qr_verify'))
+
+        payload = build_qr_payload(loc)
+        verify_resp = self.client.post(reverse('qr_verify'), {'payload': payload})
+        self.assertEqual(verify_resp.status_code, 200)
+        data = verify_resp.json()
+        self.assertTrue(data['ok'])
+        self.assertEqual(data['location_id'], loc.pk)
+        self.assertEqual(data['name'], restroom_display_name(loc))
+        self.assertEqual(data['category'], '')
+
+    def test_qr_verify_requires_login_and_rejects_invalid_or_tampered_codes(self):
+        from core.utils import QR_INVALID_MESSAGE, build_qr_payload, ensure_default_restrooms, restroom_display_name
+
+        ensure_default_restrooms()
+        loc = RestroomLocation.objects.first()
+        valid_payload = build_qr_payload(loc, category='Plumbing')
+
+        # Unauthenticated POST must redirect to login
+        unauth = self.client.post(reverse('qr_verify'), {'payload': valid_payload})
+        self.assertEqual(unauth.status_code, 302)
+        self.assertIn(reverse('login'), unauth.url)
+
+        # Authenticated student verifies valid payload with category
+        self.client.login(username='qr_student@ua.edu.ph', password='Password123!')
+        ok_resp = self.client.post(reverse('qr_verify'), {'payload': valid_payload})
+        self.assertEqual(ok_resp.status_code, 200)
+        self.assertEqual(ok_resp.json(), {
+            'ok': True,
+            'location_id': loc.pk,
+            'name': restroom_display_name(loc),
+            'category': 'Plumbing',
+        })
+
+        # Invalid, external, and tampered payloads strictly rejected with exact institutional message
+        tampered_sig = valid_payload[:-4] + ('0000' if not valid_payload.endswith('0000') else '1111')
+        tampered_loc = valid_payload.replace(f'LOC:{loc.pk}', f'LOC:{loc.pk + 999}')
+        bad_payloads = [
+            '',
+            'https://example.com/random-qr',
+            'UARC|LOC:999999|NAME:Fake|CAT:|SIG:deadbeef1234',
+            tampered_sig,
+            tampered_loc,
+        ]
+        for bad in bad_payloads:
+            resp = self.client.post(reverse('qr_verify'), {'payload': bad})
+            self.assertEqual(resp.status_code, 400, f"Expected 400 for payload: {bad!r}")
+            self.assertEqual(resp.json(), {'ok': False, 'error': QR_INVALID_MESSAGE})

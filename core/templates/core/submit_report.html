@@ -2,6 +2,109 @@
 {% load static %}
 {% block title %}Submit Restroom Incident — UA RESTROOMCARE{% endblock %}
 
+{% block extra_head %}
+<style>
+    .qr-scanner-box {
+        background: #f8fafc;
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+        padding: 1rem 1.1rem;
+    }
+    .qr-scanner-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+        background: #e2e8f0;
+        color: #1e3a8a;
+        font-size: 0.7rem;
+        font-weight: 700;
+        letter-spacing: 0.05em;
+        text-transform: uppercase;
+        padding: 0.22rem 0.55rem;
+        border-radius: 999px;
+    }
+    .btn-qr-navy {
+        background: #1e3a8a;
+        color: #ffffff;
+        border: 1px solid #1e3a8a;
+        font-weight: 600;
+        font-size: 0.84rem;
+        border-radius: 7px;
+        padding: 0.48rem 0.9rem;
+        transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+    .btn-qr-navy:hover, .btn-qr-navy:focus {
+        background: #0f172a;
+        border-color: #0f172a;
+        color: #ffffff;
+    }
+    .btn-qr-slate {
+        background: #ffffff;
+        color: #1e3a8a;
+        border: 1px solid #cbd5e1;
+        font-weight: 600;
+        font-size: 0.84rem;
+        border-radius: 7px;
+        padding: 0.48rem 0.9rem;
+        transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+    .btn-qr-slate:hover, .btn-qr-slate:focus {
+        background: #eff6ff;
+        border-color: #1e3a8a;
+        color: #0f172a;
+    }
+    .qr-camera-frame {
+        position: relative;
+        background: #0f172a;
+        border-radius: 8px;
+        overflow: hidden;
+        max-height: 290px;
+        border: 1px solid #334155;
+    }
+    .qr-camera-frame video {
+        width: 100%;
+        max-height: 290px;
+        object-fit: cover;
+        display: block;
+    }
+    .qr-camera-reticle {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 165px;
+        height: 165px;
+        transform: translate(-50%, -50%);
+        border: 2px solid rgba(255, 255, 255, 0.85);
+        border-radius: 10px;
+        box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.32);
+        pointer-events: none;
+    }
+    .qr-verified-banner {
+        background: #eff6ff;
+        border: 1px solid #93c5fd;
+        border-left: 4px solid #1e3a8a;
+        color: #0f172a;
+        border-radius: 7px;
+        padding: 0.65rem 0.85rem;
+        font-size: 0.86rem;
+    }
+    .qr-error-banner {
+        background: #fff1f2;
+        border: 1px solid #fecdd3;
+        border-left: 4px solid #be123c;
+        color: #881337;
+        border-radius: 7px;
+        padding: 0.65rem 0.85rem;
+        font-size: 0.85rem;
+    }
+    .qr-autofilled {
+        border-color: #1e3a8a !important;
+        box-shadow: 0 0 0 0.2rem rgba(30, 58, 138, 0.18) !important;
+        transition: box-shadow 0.25s ease, border-color 0.25s ease;
+    }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="row justify-content-center my-3 my-md-4">
     <div class="col-12 col-md-10 col-lg-8">
@@ -37,6 +140,58 @@
 
             <form method="post" enctype="multipart/form-data">
                 {% csrf_token %}
+
+                <!-- Authenticated Official UA Restroom QR Scanner (Photo & Live Camera) -->
+                <div class="qr-scanner-box mb-4" id="ua_qr_scanner_panel">
+                    <div class="d-flex align-items-start justify-content-between flex-wrap gap-2 mb-2">
+                        <div>
+                            <div class="d-flex align-items-center gap-2 mb-1">
+                                <span class="qr-scanner-badge">Official Station QR</span>
+                                <span class="fw-bold text-dark" style="font-size: 0.92rem;">Quick-Scan Restroom QR Poster</span>
+                            </div>
+                            <p class="small text-muted mb-0">
+                                Scan or upload a photo of an official UA RESTROOMCARE wall poster to auto-fill the verified restroom location.
+                            </p>
+                        </div>
+                        <div class="d-flex align-items-center gap-2 flex-wrap">
+                            <input type="file" id="qr_photo_upload" accept="image/*" class="d-none">
+                            <button type="button" id="qr_photo_upload_btn" class="btn btn-qr-slate">
+                                <i class="bi bi-image me-1"></i> Upload QR Photo
+                            </button>
+                            <button type="button" id="qr_camera_btn" class="btn btn-qr-navy">
+                                <i class="bi bi-qr-code-scan me-1"></i> Scan with Camera
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="qr_camera_panel" class="mt-3 d-none">
+                        <div class="qr-camera-frame">
+                            <video id="qr_video" playsinline muted></video>
+                            <div class="qr-camera-reticle"></div>
+                        </div>
+                        <div class="d-flex align-items-center justify-content-between mt-2 flex-wrap gap-2">
+                            <span id="qr_camera_hint" class="small text-muted">Point your camera at the official UA RESTROOMCARE QR code...</span>
+                            <button type="button" id="qr_camera_stop_btn" class="btn btn-sm btn-qr-slate">
+                                Stop Camera
+                            </button>
+                        </div>
+                    </div>
+
+                    <div id="qr_scanning_status" class="small text-muted mt-2 d-none">
+                        <span class="spinner-border spinner-border-sm me-1 text-primary" style="width: 0.85rem; height: 0.85rem;"></span>
+                        Verifying QR code against UA Restroom Registry...
+                    </div>
+
+                    <div id="qr_verified_banner" class="qr-verified-banner mt-3 d-none" role="status">
+                        <i class="bi bi-patch-check-fill me-1" style="color: #1e3a8a;"></i>
+                        <strong>QR Verified Location:</strong> <span id="qr_verified_name"></span>
+                    </div>
+
+                    <div id="qr_error_alert" class="qr-error-banner mt-3 d-none" role="alert">
+                        <i class="bi bi-exclamation-triangle-fill me-1"></i>
+                        <span id="qr_error_text">Invalid QR Code: Please scan or upload an official UA RESTROOMCARE poster.</span>
+                    </div>
+                </div>
 
                 <!-- Restroom Location Select -->
                 <div class="mb-3">
@@ -103,7 +258,338 @@
 {% endblock %}
 
 {% block extra_scripts %}
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
 <script>
+    (function initRestroomQRScanner() {
+        const VERIFY_URL = "{% url 'qr_verify' %}";
+        const INVALID_MSG = "Invalid QR Code: Please scan or upload an official UA RESTROOMCARE poster.";
+
+        const locationSelect = document.getElementById("{{ form.location.id_for_label }}");
+        const categorySelect = document.getElementById("{{ form.category.id_for_label }}");
+        const csrfInput = document.querySelector('input[name="csrfmiddlewaretoken"]');
+
+        const photoUploadInput = document.getElementById("qr_photo_upload");
+        const photoUploadBtn = document.getElementById("qr_photo_upload_btn");
+        const cameraBtn = document.getElementById("qr_camera_btn");
+        const cameraPanel = document.getElementById("qr_camera_panel");
+        const cameraStopBtn = document.getElementById("qr_camera_stop_btn");
+        const cameraHint = document.getElementById("qr_camera_hint");
+        const videoEl = document.getElementById("qr_video");
+
+        const statusEl = document.getElementById("qr_scanning_status");
+        const verifiedBanner = document.getElementById("qr_verified_banner");
+        const verifiedNameEl = document.getElementById("qr_verified_name");
+        const errorAlert = document.getElementById("qr_error_alert");
+        const errorTextEl = document.getElementById("qr_error_text");
+
+        let activeStream = null;
+        let scanRafId = null;
+        let lastFrameCheck = 0;
+        let isVerifying = false;
+        let lastRejectedPayload = "";
+        let lastRejectedAt = 0;
+        let scannerCanvas = document.createElement("canvas");
+        let scannerCtx = scannerCanvas.getContext("2d", { willReadFrequently: true });
+        let nativeDetector = null;
+
+        if ("BarcodeDetector" in window) {
+            try {
+                nativeDetector = new window.BarcodeDetector({ formats: ["qr_code"] });
+            } catch (e) {
+                nativeDetector = null;
+            }
+        }
+
+        function setBusy(busy) {
+            if (statusEl) statusEl.classList.toggle("d-none", !busy);
+        }
+
+        function showError(msg) {
+            if (verifiedBanner) verifiedBanner.classList.add("d-none");
+            if (errorTextEl) errorTextEl.textContent = msg || INVALID_MSG;
+            if (errorAlert) errorAlert.classList.remove("d-none");
+        }
+
+        function showVerified(name) {
+            if (errorAlert) errorAlert.classList.add("d-none");
+            if (verifiedNameEl) verifiedNameEl.textContent = name;
+            if (verifiedBanner) verifiedBanner.classList.remove("d-none");
+        }
+
+        function clearBanners() {
+            if (errorAlert) errorAlert.classList.add("d-none");
+            if (verifiedBanner) verifiedBanner.classList.add("d-none");
+        }
+
+        function highlightSelect(el) {
+            if (!el) return;
+            el.classList.add("qr-autofilled");
+            setTimeout(() => el.classList.remove("qr-autofilled"), 2200);
+        }
+
+        function stopCamera() {
+            if (scanRafId) {
+                cancelAnimationFrame(scanRafId);
+                scanRafId = null;
+            }
+            if (activeStream) {
+                activeStream.getTracks().forEach((t) => t.stop());
+                activeStream = null;
+            }
+            if (videoEl) {
+                videoEl.pause();
+                videoEl.srcObject = null;
+            }
+            if (cameraPanel) cameraPanel.classList.add("d-none");
+            if (cameraBtn) {
+                cameraBtn.innerHTML = '<i class="bi bi-qr-code-scan me-1"></i> Scan with Camera';
+            }
+        }
+
+        async function verifyPayloadWithServer(rawPayload, fromCamera) {
+            const payload = (rawPayload || "").trim();
+            if (!payload) {
+                if (!fromCamera) showError(INVALID_MSG);
+                return false;
+            }
+            if (fromCamera && payload === lastRejectedPayload && (Date.now() - lastRejectedAt) < 2500) {
+                return false;
+            }
+            if (isVerifying) return false;
+            isVerifying = true;
+            setBusy(true);
+
+            try {
+                const body = new URLSearchParams();
+                body.append("payload", payload);
+
+                const resp = await fetch(VERIFY_URL, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+                        "X-CSRFToken": csrfInput ? csrfInput.value : "",
+                        "X-Requested-With": "XMLHttpRequest",
+                    },
+                    credentials: "same-origin",
+                    body: body.toString(),
+                });
+
+                let data = null;
+                try {
+                    data = await resp.json();
+                } catch (e) {
+                    data = null;
+                }
+
+                if (!resp.ok || !data || !data.ok) {
+                    lastRejectedPayload = payload;
+                    lastRejectedAt = Date.now();
+                    showError((data && data.error) ? data.error : INVALID_MSG);
+                    return false;
+                }
+
+                if (locationSelect) {
+                    const targetVal = String(data.location_id);
+                    const hasOption = Array.from(locationSelect.options).some((opt) => opt.value === targetVal);
+                    if (!hasOption) {
+                        const opt = document.createElement("option");
+                        opt.value = targetVal;
+                        opt.textContent = data.name;
+                        locationSelect.appendChild(opt);
+                    }
+                    locationSelect.value = targetVal;
+                    locationSelect.dispatchEvent(new Event("change", { bubbles: true }));
+                    highlightSelect(locationSelect);
+                }
+
+                if (categorySelect && data.category) {
+                    const hasCat = Array.from(categorySelect.options).some((opt) => opt.value === data.category);
+                    if (hasCat) {
+                        categorySelect.value = data.category;
+                        categorySelect.dispatchEvent(new Event("change", { bubbles: true }));
+                        highlightSelect(categorySelect);
+                    }
+                }
+
+                showVerified(data.name);
+                if (fromCamera) stopCamera();
+                return true;
+            } catch (err) {
+                showError(INVALID_MSG);
+                return false;
+            } finally {
+                isVerifying = false;
+                setBusy(false);
+            }
+        }
+
+        function decodeCanvasWithJsQR(canvas) {
+            if (typeof window.jsQR !== "function") return null;
+            const ctx = canvas.getContext("2d", { willReadFrequently: true });
+            const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const result = window.jsQR(imageData.data, imageData.width, imageData.height, {
+                inversionAttempts: "attemptBoth",
+            });
+            return result && result.data ? result.data : null;
+        }
+
+        async function decodeImageElement(img) {
+            // Try native BarcodeDetector first when supported
+            if (nativeDetector) {
+                try {
+                    const codes = await nativeDetector.detect(img);
+                    if (codes && codes.length && codes[0].rawValue) {
+                        return codes[0].rawValue;
+                    }
+                } catch (e) {
+                    // Fall through to canvas + jsQR passes
+                }
+            }
+
+            // Multi-scale canvas passes handle both clean PNG downloads and full phone photos of wall posters
+            const maxDims = [1600, 1000, 640];
+            for (const maxDim of maxDims) {
+                let w = img.naturalWidth || img.width;
+                let h = img.naturalHeight || img.height;
+                if (!w || !h) continue;
+                if (w > maxDim || h > maxDim) {
+                    const scale = maxDim / Math.max(w, h);
+                    w = Math.max(1, Math.round(w * scale));
+                    h = Math.max(1, Math.round(h * scale));
+                }
+                scannerCanvas.width = w;
+                scannerCanvas.height = h;
+                scannerCtx.fillStyle = "#ffffff";
+                scannerCtx.fillRect(0, 0, w, h);
+                scannerCtx.drawImage(img, 0, 0, w, h);
+                const decoded = decodeCanvasWithJsQR(scannerCanvas);
+                if (decoded) return decoded;
+            }
+            return null;
+        }
+
+        if (photoUploadBtn && photoUploadInput) {
+            photoUploadBtn.addEventListener("click", () => {
+                photoUploadInput.value = "";
+                photoUploadInput.click();
+            });
+
+            photoUploadInput.addEventListener("change", () => {
+                const file = photoUploadInput.files && photoUploadInput.files[0];
+                if (!file) return;
+                stopCamera();
+                clearBanners();
+                setBusy(true);
+
+                const objectUrl = URL.createObjectURL(file);
+                const img = new Image();
+                img.onload = async () => {
+                    try {
+                        const raw = await decodeImageElement(img);
+                        if (!raw) {
+                            setBusy(false);
+                            showError(INVALID_MSG);
+                            return;
+                        }
+                        await verifyPayloadWithServer(raw, false);
+                    } finally {
+                        URL.revokeObjectURL(objectUrl);
+                    }
+                };
+                img.onerror = () => {
+                    URL.revokeObjectURL(objectUrl);
+                    setBusy(false);
+                    showError(INVALID_MSG);
+                };
+                img.src = objectUrl;
+            });
+        }
+
+        async function scanVideoFrame(ts) {
+            if (!activeStream || !videoEl) return;
+            if (ts - lastFrameCheck >= 160 && videoEl.readyState >= 2 && videoEl.videoWidth > 0 && !isVerifying) {
+                lastFrameCheck = ts;
+                let decoded = null;
+
+                if (nativeDetector) {
+                    try {
+                        const codes = await nativeDetector.detect(videoEl);
+                        if (codes && codes.length && codes[0].rawValue) {
+                            decoded = codes[0].rawValue;
+                        }
+                    } catch (e) {
+                        decoded = null;
+                    }
+                }
+
+                if (!decoded) {
+                    const vw = videoEl.videoWidth;
+                    const vh = videoEl.videoHeight;
+                    const scale = Math.min(1, 720 / Math.max(vw, vh));
+                    scannerCanvas.width = Math.max(1, Math.round(vw * scale));
+                    scannerCanvas.height = Math.max(1, Math.round(vh * scale));
+                    scannerCtx.drawImage(videoEl, 0, 0, scannerCanvas.width, scannerCanvas.height);
+                    decoded = decodeCanvasWithJsQR(scannerCanvas);
+                }
+
+                if (decoded) {
+                    const verified = await verifyPayloadWithServer(decoded, true);
+                    if (verified) return;
+                }
+            }
+            if (activeStream) {
+                scanRafId = requestAnimationFrame(scanVideoFrame);
+            }
+        }
+
+        if (cameraBtn) {
+            cameraBtn.addEventListener("click", async () => {
+                if (activeStream) {
+                    stopCamera();
+                    return;
+                }
+                if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                    showError("Live camera access is unavailable in this browser. Please use 'Upload QR Photo' instead.");
+                    return;
+                }
+                clearBanners();
+                try {
+                    activeStream = await navigator.mediaDevices.getUserMedia({
+                        video: { facingMode: { ideal: "environment" } },
+                        audio: false,
+                    });
+                    videoEl.srcObject = activeStream;
+                    await videoEl.play();
+                    cameraPanel.classList.remove("d-none");
+                    cameraBtn.innerHTML = '<i class="bi bi-stop-circle me-1"></i> Close Camera';
+                    if (cameraHint) {
+                        cameraHint.textContent = "Point your camera at the official UA RESTROOMCARE QR code...";
+                    }
+                    lastFrameCheck = 0;
+                    scanRafId = requestAnimationFrame(scanVideoFrame);
+                } catch (err) {
+                    stopCamera();
+                    showError("Camera permission was denied or no camera was detected. You can use 'Upload QR Photo' instead.");
+                }
+            });
+        }
+
+        if (cameraStopBtn) {
+            cameraStopBtn.addEventListener("click", stopCamera);
+        }
+
+        if (locationSelect) {
+            locationSelect.addEventListener("change", (e) => {
+                // Only clear verified banner when changed manually by the user
+                if (e.isTrusted && verifiedBanner) {
+                    verifiedBanner.classList.add("d-none");
+                }
+            });
+        }
+
+        window.addEventListener("beforeunload", stopCamera);
+    })();
+
     async function compressIncidentPhoto(file, maxDimension = 1600, quality = 0.80) {
         if (!file || !file.type.startsWith('image/')) return file;
         if (file.size <= 350 * 1024) return file;

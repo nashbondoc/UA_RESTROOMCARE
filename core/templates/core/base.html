@@ -1042,6 +1042,7 @@
                         <span class="badge rounded-pill bg-danger ms-auto" style="font-size: 0.65rem; padding: 0.25em 0.55em;">{{ pending_verifications_count }}</span>
                     {% endif %}
                 </a>
+                <a class="sidebar-link {% if current == 'qr_stations' %}active{% endif %}" href="{% url 'qr_stations' %}">QR Stations</a>
 
                 <button type="button" class="sidebar-link sidebar-toggle {% if current == 'security_flags' or current == 'audit_logs' %}active{% endif %}"
                         data-bs-toggle="collapse" data-bs-target="#securityLogsMenu"

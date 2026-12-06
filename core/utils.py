@@ -1,15 +1,106 @@
 import io
 import os
 import re
+import hmac
 import base64
+import hashlib
 import logging
+import unicodedata
 import requests
 from PIL import Image, ImageOps
 from django.conf import settings
 from django.core.mail import send_mail
 from django.utils import timezone
 import datetime
-from .models import RestroomReport, SuspiciousActivityLog, AuditLog, UserProfile
+from .models import RestroomReport, RestroomLocation, SuspiciousActivityLog, AuditLog, UserProfile
+
+
+# ---------------------------------------------------------------------------
+# Shared Restroom Registry + tamper-evident QR payloads (Admin generator <-> Scanner)
+# Payload format:  UARC|LOC:<location id>|NAME:<ascii restroom name>|CAT:<category or empty>|SIG:<hmac>
+# ---------------------------------------------------------------------------
+QR_PREFIX = 'UARC'
+QR_VALID_CATEGORIES = ('Plumbing', 'Cleanliness', 'Supplies', 'Damaged Fixtures', 'Other')
+QR_INVALID_MESSAGE = "Invalid QR Code: Please scan or upload an official UA RESTROOMCARE poster."
+
+# (building, floor, room_number, gender) - seeded into RestroomLocation when missing.
+DEFAULT_CAMPUS_RESTROOMS = [
+    ("Main Building", "1st Floor", "MB-1F-M", "Male"),
+    ("Main Building", "1st Floor", "MB-1F-F", "Female"),
+    ("Main Building", "2nd Floor", "MB-2F-M", "Male"),
+    ("Main Building", "2nd Floor", "MB-2F-F", "Female"),
+    ("St. Thomas Aquinas Building", "1st Floor", "STA-1F-M", "Male"),
+    ("St. Thomas Aquinas Building", "1st Floor", "STA-1F-F", "Female"),
+    ("St. Thomas Aquinas Building", "2nd Floor", "STA-2F-M", "Male"),
+    ("St. Thomas Aquinas Building", "2nd Floor", "STA-2F-F", "Female"),
+    ("College of Information Technology (CIT) Wing", "Restroom", "CIT-RR", "All-Gender"),
+    ("University Library", "Ground Floor Restroom", "LIB-GF", "All-Gender"),
+    ("University Gymnasium / Covered Court", "Restroom", "GYM-RR", "All-Gender"),
+    ("Campus Canteen / Cafeteria", "Restroom", "CAF-RR", "All-Gender"),
+    ("Admin & Faculty Lounge", "Restroom", "LNG-RR", "All-Gender"),
+    ("Campus-Wide", "All-Gender / PWD Accessible Restroom", "PWD-RR", "All-Gender"),
+]
+
+
+def ensure_default_restrooms():
+    """Seed any missing default UA campus restrooms (no schema change; one query when already seeded)."""
+    existing = set(RestroomLocation.objects.values_list('building', 'floor', 'room_number', 'gender'))
+    missing = [
+        RestroomLocation(building=b, floor=f, room_number=r, gender=g)
+        for (b, f, r, g) in DEFAULT_CAMPUS_RESTROOMS
+        if (b, f, r, g) not in existing
+    ]
+    if missing:
+        RestroomLocation.objects.bulk_create(missing)
+    return len(missing)
+
+
+def restroom_display_name(loc):
+    """Canonical restroom name shown on posters and in 'QR Verified Location: ...'."""
+    return f"{loc.building} \u2013 {loc.floor} ({loc.gender})"
+
+
+def _ascii_safe(text):
+    folded = unicodedata.normalize('NFKD', str(text or '')).encode('ascii', 'ignore').decode('ascii')
+    return re.sub(r'\s+', ' ', folded.replace('|', '/')).strip()
+
+
+def _qr_signature(body):
+    digest = hmac.new(settings.SECRET_KEY.encode('utf-8'), body.encode('utf-8'), hashlib.sha256).hexdigest()
+    return digest[:12]
+
+
+def build_qr_payload(loc, category=''):
+    category = category if category in QR_VALID_CATEGORIES else ''
+    body = f"{QR_PREFIX}|LOC:{loc.pk}|NAME:{_ascii_safe(restroom_display_name(loc))}|CAT:{category}"
+    return f"{body}|SIG:{_qr_signature(body)}"
+
+
+def parse_qr_payload(raw):
+    """Validate a scanned UARC payload. Returns (RestroomLocation, category) or None."""
+    if not raw or not isinstance(raw, str):
+        return None
+    parts = raw.strip().split('|')
+    if len(parts) != 5 or parts[0] != QR_PREFIX:
+        return None
+    loc_part, name_part, cat_part, sig_part = parts[1:]
+    if not (loc_part.startswith('LOC:') and name_part.startswith('NAME:')
+            and cat_part.startswith('CAT:') and sig_part.startswith('SIG:')):
+        return None
+    body = '|'.join(parts[:4])
+    if not hmac.compare_digest(_qr_signature(body), sig_part[4:]):
+        return None
+    try:
+        loc_id = int(loc_part[4:])
+    except ValueError:
+        return None
+    category = cat_part[4:]
+    if category and category not in QR_VALID_CATEGORIES:
+        return None
+    loc = RestroomLocation.objects.filter(pk=loc_id).first()
+    if loc is None:
+        return None
+    return loc, category
 
 logger = logging.getLogger(__name__)
 

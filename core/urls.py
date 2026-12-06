@@ -25,6 +25,9 @@ urlpatterns = [
     path('verifications/', views.admin_verifications_view, name='admin_verifications'),
     path('update-status/<int:report_id>/', views.update_report_status, name='update_status'),
     path('control-center/security-flags/', views.security_flags_view, name='security_flags'),
+    path('control-center/qr-stations/', views.qr_stations_view, name='qr_stations'),
+    path('control-center/qr-stations/add/', views.add_custom_restroom_qr, name='add_custom_restroom_qr'),
+    path('qr-verify/', views.qr_verify_view, name='qr_verify'),
     path('review-suspicious/<int:log_id>/', views.mark_suspicious_reviewed, name='mark_suspicious_reviewed'),
     path('audit-logs/', views.audit_logs_view, name='audit_logs'),
 
