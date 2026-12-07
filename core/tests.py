@@ -522,40 +522,48 @@ class UARestroomCareSystemTests(TestCase):
     # -------------------------------------------------------------
 
     def test_password_reset_requires_ua_institutional_email(self):
-        """Mobile Number SMS OTP recovery validates PH phone numbers, enforces strict 60s expiry, supports resend, and resets password."""
-        # Attach a registered PH mobile number to student_profile
-        self.student_profile.phone_number = '+639171234567'
-        self.student_profile.save()
+        """Email OTP recovery sends the 6-digit code only to the registered @ua.edu.ph email, enforces strict 60s expiry, supports resend, and resets password."""
+        import re as _re
+        from django.core import mail
 
-        # 1. Invalid phone format rejected
-        bad_fmt = self.client.post(reverse('password_reset'), {'phone_number': '12345'})
+        # 0. Page no longer asks for a phone number
+        page = self.client.get(reverse('password_reset'))
+        self.assertContains(page, 'Registered @ua.edu.ph Email')
+        self.assertNotContains(page, 'otp_phone_input')
+
+        # 1. Non-institutional email rejected
+        bad_fmt = self.client.post(reverse('password_reset'), {'email': 'someone@gmail.com'})
         self.assertEqual(bad_fmt.status_code, 200)
-        self.assertContains(bad_fmt, "valid Philippine mobile number")
+        self.assertContains(bad_fmt, "@ua.edu.ph")
+        self.assertEqual(len(mail.outbox), 0)
 
-        # 2. Unregistered mobile number rejected
-        unreg = self.client.post(reverse('password_reset'), {'phone_number': '09189998888'})
-        self.assertEqual(unreg.status_code, 200)
-        self.assertContains(unreg, "No registered Student or Faculty account")
+        # 2. Unregistered @ua.edu.ph email: same generic feedback, no email sent, OTP can never succeed
+        unreg = self.client.post(reverse('password_reset'), {'email': 'ghost@ua.edu.ph'}, follow=True)
+        self.assertRedirects(unreg, reverse('password_reset_verify'))
+        self.assertContains(unreg, 'OTP sent to g***@ua.edu.ph')
+        self.assertEqual(len(mail.outbox), 0)
 
-        # 3. Valid registered mobile (local 09 format) dispatches 6-digit OTP and redirects to verify page
-        captured = {}
-        def capture_sms(phone, code):
-            captured['phone'] = phone
-            captured['code'] = code
-            return {'sent': True, 'provider': 'test'}
-
-        with patch('core.views.send_sms_otp', side_effect=capture_sms):
-            req_resp = self.client.post(reverse('password_reset'), {'phone_number': '09171234567'})
+        # 3. Registered student email dispatches 6-digit OTP by email and redirects to verify page
+        req_resp = self.client.post(reverse('password_reset'), {'email': 'John.Doe@ua.edu.ph'})
         self.assertRedirects(req_resp, reverse('password_reset_verify'))
-        self.assertEqual(captured['phone'], '+639171234567')
-        self.assertRegex(captured['code'], r'^\d{6}$')
+        self.assertEqual(len(mail.outbox), 1)
+        sent = mail.outbox[0]
+        self.assertEqual(sent.to, ['john.doe@ua.edu.ph'])
+        self.assertEqual(sent.subject, '[UA RESTROOMCARE] Password Reset OTP Verification Code')
+        self.assertIn('never share this code', sent.body)
+        self.assertIn('expires in 1 minute', sent.body)
+        code_match = _re.search(r'code is: (\d{6})', sent.body)
+        self.assertIsNotNone(code_match)
+        code = code_match.group(1)
+        verify_page = self.client.get(reverse('password_reset_verify'))
+        self.assertContains(verify_page, 'j***@ua.edu.ph')
 
         # 4. Simulate expiry (> 60 seconds elapsed) -> strict rejection
         import time as _time
         future_ts = int(_time.time()) + 65
         with patch('core.views.time.time', return_value=future_ts):
             exp_resp = self.client.post(reverse('password_reset_verify'), {
-                'otp_code': captured['code'],
+                'otp_code': code,
                 'new_password': 'NewStrongPassword123!',
                 'confirm_password': 'NewStrongPassword123!',
             })
@@ -564,24 +572,25 @@ class UARestroomCareSystemTests(TestCase):
         self.student_user.refresh_from_db()
         self.assertFalse(self.student_user.check_password('NewStrongPassword123!'))
 
-        # 5. Resend OTP after expiry generates a fresh valid 60s code
-        with patch('core.views.send_sms_otp', side_effect=capture_sms), \
-             patch('core.views.time.time', return_value=future_ts):
+        # 5. Resend OTP after expiry emails a fresh valid 60s code
+        with patch('core.views.time.time', return_value=future_ts):
             resend_resp = self.client.post(reverse('password_reset_resend'))
         self.assertRedirects(resend_resp, reverse('password_reset_verify'))
+        self.assertEqual(len(mail.outbox), 2)
+        new_code = _re.search(r'code is: (\d{6})', mail.outbox[1].body).group(1)
 
         # 6. Submitting valid 6-digit OTP within 60s resets password, invalidates OTP, and logs audit event
         with patch('core.views.time.time', return_value=future_ts + 10):
             ok_resp = self.client.post(reverse('password_reset_verify'), {
-                'otp_code': captured['code'],
+                'otp_code': new_code,
                 'new_password': 'NewStrongPassword123!',
                 'confirm_password': 'NewStrongPassword123!',
             })
         self.assertRedirects(ok_resp, reverse('login'))
         self.student_user.refresh_from_db()
         self.assertTrue(self.student_user.check_password('NewStrongPassword123!'))
-        self.assertNotIn('sms_otp_reset', self.client.session)
-        self.assertTrue(AuditLog.objects.filter(action='Password Reset Completed (SMS OTP)', actor=self.student_user).exists())
+        self.assertNotIn('email_otp_reset', self.client.session)
+        self.assertTrue(AuditLog.objects.filter(action='Password Reset Completed (Email OTP)', actor=self.student_user).exists())
 
     def test_login_does_not_rewrite_password_hash(self):
         """Logging in must not re-hash the password (would desync sessions across serverless instances)."""

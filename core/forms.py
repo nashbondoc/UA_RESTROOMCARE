@@ -222,31 +222,29 @@ class InstitutionalPasswordResetForm(PasswordResetForm):
         return email
 
 
-class PhoneOTPRequestForm(forms.Form):
-    phone_number = forms.CharField(
-        label="Registered Philippine Mobile Number",
-        max_length=20,
+class EmailOTPRequestForm(forms.Form):
+    email = forms.EmailField(
+        label="Registered @ua.edu.ph Email",
+        max_length=254,
         required=True,
-        widget=forms.TextInput(attrs={
+        widget=forms.EmailInput(attrs={
             'class': 'form-control form-control-water border-start-0 ps-1',
-            'placeholder': '09XXXXXXXXX or +639XXXXXXXXX',
-            'autocomplete': 'tel',
-            'inputmode': 'tel',
-            'id': 'otp_phone_input',
+            'placeholder': 'name@ua.edu.ph',
+            'autocomplete': 'email',
+            'id': 'otp_email_input',
         })
     )
 
-    def clean_phone_number(self):
-        raw = self.cleaned_data.get('phone_number', '').strip()
-        norm = normalize_ph_phone(raw)
-        if not norm:
-            raise forms.ValidationError("Please enter a valid Philippine mobile number (09XXXXXXXXX or +639XXXXXXXXX).")
-        return norm
+    def clean_email(self):
+        email = self.cleaned_data.get('email', '').strip().lower()
+        if not email.endswith('@ua.edu.ph'):
+            raise forms.ValidationError("Please enter your registered institutional email ending with '@ua.edu.ph'.")
+        return email
 
 
 class PhoneOTPVerifyResetForm(forms.Form):
     otp_code = forms.CharField(
-        label="6-Digit SMS Verification Code",
+        label="6-Digit Email Verification Code",
         max_length=6,
         min_length=6,
         required=True,

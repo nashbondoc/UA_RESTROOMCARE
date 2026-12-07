@@ -42,7 +42,7 @@ from .forms import (
     RestroomReportForm,
     StudentRegistrationForm,
     InstitutionalPasswordResetForm,
-    PhoneOTPRequestForm,
+    EmailOTPRequestForm,
     PhoneOTPVerifyResetForm,
 )
 from .utils import (
@@ -51,9 +51,8 @@ from .utils import (
     get_client_ip,
     get_user_role,
     compress_image_to_base64,
-    find_profile_by_phone,
-    mask_phone_number,
-    send_sms_otp,
+    mask_email_address,
+    send_email_otp,
     send_institutional_security_email,
     ensure_default_restrooms,
     active_restrooms_qs,
@@ -1330,13 +1329,13 @@ def audit_logs_view(request):
 
 
 # -------------------------------------------------------------
-# 5. ACCOUNT RECOVERY (MOBILE SMS OTP — STRICT 60-SECOND EXPIRY)
+# 5. ACCOUNT RECOVERY (REGISTERED @ua.edu.ph EMAIL OTP — STRICT 60-SECOND EXPIRY)
 # -------------------------------------------------------------
 
 OTP_TTL_SECONDS = 60
 OTP_MAX_ATTEMPTS = 5
 OTP_HOURLY_LIMIT = 5
-OTP_SESSION_KEY = 'sms_otp_reset'
+OTP_SESSION_KEY = 'email_otp_reset'
 
 
 def _hash_otp_code(user_id, otp_code, issued_at):
@@ -1344,9 +1343,11 @@ def _hash_otp_code(user_id, otp_code, issued_at):
     return hashlib.sha256(payload).hexdigest()
 
 
-def _issue_sms_otp(request, user, norm_phone, audit_action="Password Reset OTP Requested"):
+def _issue_email_otp(request, user, email, audit_action="Password Reset OTP Requested"):
     """Generate a cryptographically random 6-digit OTP valid for strictly 60 seconds,
-    store its salted hash in the signed session, enforce hourly rate limit, and send SMS."""
+    store its salted hash in the signed session, enforce hourly rate limit, and email it
+    to the registered @ua.edu.ph address. When `user` is None (unregistered email) a decoy
+    session is created and nothing is sent, so responses never reveal account existence."""
     ip = get_client_ip(request)
     one_hour_ago = timezone.now() - datetime.timedelta(hours=1)
     recent_requests = AuditLog.objects.filter(
@@ -1354,16 +1355,16 @@ def _issue_sms_otp(request, user, norm_phone, audit_action="Password Reset OTP R
         timestamp__gte=one_hour_ago,
     ).filter(Q(actor=user) | (Q(ip_address=ip) if ip else Q(actor=user))).count()
 
-    if recent_requests >= OTP_HOURLY_LIMIT:
+    if user is not None and recent_requests >= OTP_HOURLY_LIMIT:
         SuspiciousActivityLog.objects.create(
             user=user,
-            reason=f"SMS OTP password reset rate limit exceeded ({recent_requests + 1} requests/hr).",
+            reason=f"Email OTP password reset rate limit exceeded ({recent_requests + 1} requests/hr).",
             ip_address=ip,
         )
         log_audit_event(
             user,
             "OTP Rate Limit Violation",
-            f"Blocked SMS OTP request for {mask_phone_number(norm_phone)} after exceeding hourly limit.",
+            f"Blocked email OTP request for {mask_email_address(email)} after exceeding hourly limit.",
             request,
         )
         return False, "Too many OTP requests in the last hour. Please wait before trying again."
@@ -1371,81 +1372,87 @@ def _issue_sms_otp(request, user, norm_phone, audit_action="Password Reset OTP R
     otp_code = f"{secrets.randbelow(1_000_000):06d}"
     issued_at = int(time.time())
     expires_at = issued_at + OTP_TTL_SECONDS
+    user_id = user.pk if user is not None else 0
 
     request.session[OTP_SESSION_KEY] = {
-        'user_id': user.pk,
-        'phone': norm_phone,
-        'otp_hash': _hash_otp_code(user.pk, otp_code, issued_at),
+        'user_id': user_id,
+        'email': email,
+        'otp_hash': _hash_otp_code(user_id, otp_code, issued_at),
         'issued_at': issued_at,
         'expires_at': expires_at,
         'attempts': 0,
     }
     request.session.modified = True
 
-    send_sms_otp(norm_phone, otp_code)
-    log_audit_event(
-        user,
-        audit_action,
-        f"6-digit SMS OTP dispatched to {mask_phone_number(norm_phone)} (valid for 60 seconds).",
-        request,
-    )
+    if user is not None:
+        send_email_otp(user, email, otp_code)
+        log_audit_event(
+            user,
+            audit_action,
+            f"6-digit email OTP dispatched to {mask_email_address(email)} (valid for 60 seconds).",
+            request,
+        )
     return True, None
 
 
+def _find_recoverable_user(email):
+    """Resolve a registered, non-admin Student/Faculty account by @ua.edu.ph email."""
+    user = User.objects.filter(email__iexact=email).select_related('profile').first()
+    if user is None or is_admin(user):
+        return None
+    return user
+
+
 def password_reset_otp_request_view(request):
-    """Step 1: Enter registered Philippine mobile number (09XXXXXXXXX or +639XXXXXXXXX) to receive a 60s SMS OTP."""
+    """Step 1: Enter registered @ua.edu.ph email to receive a 60s 6-digit OTP by email."""
     if request.user.is_authenticated:
         return redirect('dashboard')
 
     if request.method == 'POST':
-        form = PhoneOTPRequestForm(request.POST)
+        form = EmailOTPRequestForm(request.POST)
         if form.is_valid():
-            norm_phone = form.cleaned_data['phone_number']
-            profile = find_profile_by_phone(norm_phone)
-            if not profile or not profile.user:
+            email = form.cleaned_data['email']
+            user = _find_recoverable_user(email)
+            if user is None:
                 log_audit_event(
                     None,
                     "Failed Password Reset OTP Request",
-                    f"No registered Student/Faculty account matched mobile {mask_phone_number(norm_phone)}.",
+                    f"No registered Student/Faculty account matched email {mask_email_address(email)}.",
                     request,
-                    username=mask_phone_number(norm_phone),
+                    username=mask_email_address(email),
                     role='unregistered',
                 )
-                form.add_error(
-                    'phone_number',
-                    "No registered Student or Faculty account was found with this mobile number."
-                )
+            ok, err = _issue_email_otp(request, user, email, "Password Reset OTP Requested")
+            if not ok:
+                messages.error(request, err)
             else:
-                ok, err = _issue_sms_otp(request, profile.user, norm_phone, "Password Reset OTP Requested")
-                if not ok:
-                    messages.error(request, err)
-                else:
-                    messages.info(
-                        request,
-                        f"A 6-digit SMS verification code was sent to {mask_phone_number(norm_phone)}. "
-                        "It expires in 1 minute (60 seconds)."
-                    )
-                    return redirect('password_reset_verify')
+                # Identical feedback for registered and unregistered emails (no account enumeration).
+                messages.info(
+                    request,
+                    f"OTP sent to {mask_email_address(email)}. "
+                    "It expires in 1 minute (60 seconds)."
+                )
+                return redirect('password_reset_verify')
     else:
-        form = PhoneOTPRequestForm()
+        form = EmailOTPRequestForm()
 
     return render(request, 'core/password_reset.html', {'form': form})
 
 
 def password_reset_otp_verify_view(request):
-    """Step 2: Verify 6-digit SMS OTP strictly within 60 seconds and set a new password."""
+    """Step 2: Verify 6-digit email OTP strictly within 60 seconds and set a new password."""
     if request.user.is_authenticated:
         return redirect('dashboard')
 
     otp_state = request.session.get(OTP_SESSION_KEY)
-    if not otp_state or not otp_state.get('user_id'):
-        messages.info(request, "Please enter your registered mobile number to request a new 6-digit SMS OTP.")
+    if not otp_state or 'user_id' not in otp_state:
+        messages.info(request, "Please enter your registered @ua.edu.ph email to request a new 6-digit OTP.")
         return redirect('password_reset')
 
     now = int(time.time())
     expires_at = int(otp_state.get('expires_at', 0))
     remaining_seconds = max(0, expires_at - now)
-    masked_phone = mask_phone_number(otp_state.get('phone', ''))
+    masked_email = mask_email_address(otp_state.get('email', ''))
 
     if request.method == 'POST':
         form = PhoneOTPVerifyResetForm(request.POST)
@@ -1458,13 +1465,13 @@ def password_reset_otp_verify_view(request):
             log_audit_event(
                 target_user,
                 "Password Reset OTP Expired",
-                f"Rejected expired SMS OTP submission for {masked_phone} after 60-second window.",
+                f"Rejected expired email OTP submission for {masked_email} after 60-second window.",
                 request,
             )
             messages.error(request, "OTP expired after 1 minute. Please request a new code.")
             return render(request, 'core/password_reset_otp_verify.html', {
                 'form': form,
-                'masked_phone': masked_phone,
+                'masked_email': masked_email,
                 'remaining_seconds': 0,
                 'is_expired': True,
             })
@@ -1487,7 +1494,7 @@ def password_reset_otp_verify_view(request):
                         "Maximum OTP verification attempts reached. Please request a new 6-digit code."
                     )
                 else:
-                    form.add_error('otp_code', "Invalid 6-digit verification code. Please check your SMS and try again.")
+                    form.add_error('otp_code', "Invalid 6-digit verification code. Please check your email and try again.")
                 request.session[OTP_SESSION_KEY] = otp_state
                 request.session.modified = True
             else:
@@ -1499,8 +1506,8 @@ def password_reset_otp_verify_view(request):
                 request.session.modified = True
                 log_audit_event(
                     target_user,
-                    "Password Reset Completed (SMS OTP)",
-                    f"User '{target_user.email or target_user.username}' reset their password via 60-second SMS OTP.",
+                    "Password Reset Completed (Email OTP)",
+                    f"User '{target_user.email or target_user.username}' reset their password via 60-second email OTP.",
                     request,
                 )
                 messages.success(
@@ -1513,20 +1520,20 @@ def password_reset_otp_verify_view(request):
 
     return render(request, 'core/password_reset_otp_verify.html', {
         'form': form,
-        'masked_phone': masked_phone,
+        'masked_email': masked_email,
         'remaining_seconds': remaining_seconds,
         'is_expired': remaining_seconds <= 0 or not otp_state.get('otp_hash'),
     })
 
 
 def password_reset_otp_resend_view(request):
-    """Resend a fresh 6-digit SMS OTP once the strict 60-second cooldown window expires."""
+    """Resend a fresh 6-digit email OTP once the strict 60-second cooldown window expires."""
     if request.method != 'POST':
         return HttpResponseNotAllowed(['POST'])
 
     otp_state = request.session.get(OTP_SESSION_KEY)
-    if not otp_state or not otp_state.get('user_id') or not otp_state.get('phone'):
-        messages.info(request, "Session expired. Please enter your registered mobile number again.")
+    if not otp_state or 'user_id' not in otp_state or not otp_state.get('email'):
+        messages.info(request, "Session expired. Please enter your registered @ua.edu.ph email again.")
         return redirect('password_reset')
 
     now = int(time.time())
@@ -1536,18 +1543,15 @@ def password_reset_otp_resend_view(request):
         messages.warning(request, f"Please wait {wait_secs}s before requesting a new OTP code.")
         return redirect('password_reset_verify')
 
-    target_user = User.objects.filter(pk=otp_state['user_id']).first()
-    if not target_user:
-        request.session.pop(OTP_SESSION_KEY, None)
-        return redirect('password_reset')
+    target_user = User.objects.filter(pk=otp_state['user_id']).first()  # None for decoy (unregistered) sessions
 
-    ok, err = _issue_sms_otp(request, target_user, otp_state['phone'], "Password Reset OTP Resent")
+    ok, err = _issue_email_otp(request, target_user, otp_state['email'], "Password Reset OTP Resent")
     if not ok:
         messages.error(request, err)
     else:
         messages.info(
             request,
-            f"A new 6-digit SMS verification code was sent to {mask_phone_number(otp_state['phone'])}. "
+            f"A new OTP was sent to {mask_email_address(otp_state['email'])}. "
             "Valid for 1 minute (60 seconds)."
         )
     return redirect('password_reset_verify')

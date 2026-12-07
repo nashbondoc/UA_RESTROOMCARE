@@ -442,6 +442,35 @@ def send_sms_otp(phone_number, otp_code):
     return {'sent': True, 'provider': 'fallback_log'}
 
 
+def mask_email_address(email):
+    """Privacy-masked email such as 'n***@ua.edu.ph'."""
+    email = (email or '').strip()
+    if '@' not in email:
+        return 'your registered email'
+    local, domain = email.split('@', 1)
+    return f"{local[:1]}***@{domain}"
+
+
+def send_email_otp(user, to_email, otp_code):
+    """Send the 6-digit password-reset OTP to the user's registered @ua.edu.ph email via SMTP."""
+    name = (user.get_full_name() or user.username) if user else 'Student/Faculty'
+    body = (
+        f"Hello {name},\n\n"
+        f"Your UA RESTROOMCARE password reset verification code is: {otp_code}\n\n"
+        "This code expires in 1 minute (60 seconds).\n\n"
+        "Security reminder: never share this code with anyone. UA RESTROOMCARE staff will never ask for it. "
+        "If you did not request a password reset, you can safely ignore this email.\n\n"
+        "- UA RESTROOMCARE Security"
+    )
+    return send_mail(
+        subject="[UA RESTROOMCARE] Password Reset OTP Verification Code",
+        message=body,
+        from_email=getattr(settings, 'DEFAULT_FROM_EMAIL', None),
+        recipient_list=[to_email],
+        fail_silently=True,
+    )
+
+
 def send_institutional_security_email(to_email, subject, body):
     """Send an institutional @ua.edu.ph security notification safely without crashing."""
     if not to_email:

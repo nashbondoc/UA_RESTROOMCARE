@@ -132,9 +132,23 @@ if os.environ.get('VERCEL'):
 else:
     MEDIA_ROOT = BASE_DIR / 'media'
 
-# Password Reset Email Settings (Console backend outputs email tokens securely)
-EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
-DEFAULT_FROM_EMAIL = 'UA RestroomCare Security <no-reply@ua.edu.ph>'
+# Email (Gmail SMTP) - all credentials are read from environment variables, never hard-coded.
+# Set EMAIL_HOST_USER and EMAIL_HOST_PASSWORD (a Gmail App Password) to enable real delivery;
+# without credentials the console backend is used so local development never crashes.
+EMAIL_HOST = os.environ.get('EMAIL_HOST', 'smtp.gmail.com')
+EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '587'))
+EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', 'True') == 'True'
+EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
+EMAIL_TIMEOUT = int(os.environ.get('EMAIL_TIMEOUT', '10'))
+if EMAIL_HOST_USER and EMAIL_HOST_PASSWORD:
+    EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend')
+else:
+    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+DEFAULT_FROM_EMAIL = os.environ.get(
+    'DEFAULT_FROM_EMAIL',
+    f'UA RestroomCare Security <{EMAIL_HOST_USER}>' if EMAIL_HOST_USER else 'UA RestroomCare Security <no-reply@ua.edu.ph>',
+)
 
 # Default primary key field type
 
