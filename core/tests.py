@@ -177,22 +177,12 @@ class UARestroomCareSystemTests(TestCase):
         self.assertContains(response, "@ua.edu.ph")
         self.assertFalse(User.objects.filter(email='alice@gmail.com').exists())
 
-        # Blank mobile number must be rejected with a clear error message
-        blank_phone_resp = self.client.post(reverse('register'), {
-            'role': 'student',
-            'first_name': 'Alice',
-            'last_name': 'Smith',
-            'email': 'alice.smith@ua.edu.ph',
-            'student_id': '2024-99887',
-            'phone_number': '',
-            'id_picture': create_test_image('front_p.jpg'),
-            'id_picture_back': create_test_image('back_p.jpg'),
-            'password': 'SecretPassword123!',
-            'confirm_password': 'SecretPassword123!'
-        })
-        self.assertEqual(blank_phone_resp.status_code, 200)
-        self.assertContains(blank_phone_resp, "Mobile number is required for SMS OTP recovery.")
-        self.assertFalse(User.objects.filter(email='alice.smith@ua.edu.ph').exists())
+        # Mobile number is no longer part of registration: form omits it and no phone is stored
+        reg_page = self.client.get(reverse('register'))
+        self.assertNotContains(reg_page, 'Mobile Number')
+        self.assertNotContains(reg_page, 'phone_number')
+        self.assertNotContains(reg_page, 'Required for SMS OTP password recovery')
+        self.assertContains(reg_page, 'Institutional University Email (@ua.edu.ph)')
 
     def test_duplicate_student_id_strictly_blocked(self):
         """Duplicate email or ID submissions never overwrite existing accounts; they route to Admin Verifications flagged as DUPLICATE ACCOUNT ATTEMPT."""
@@ -522,7 +512,7 @@ class UARestroomCareSystemTests(TestCase):
     # -------------------------------------------------------------
 
     def test_password_reset_requires_ua_institutional_email(self):
-        """Email OTP recovery sends the 6-digit code only to the registered @ua.edu.ph email, enforces strict 60s expiry, supports resend, and resets password."""
+        """Email OTP recovery sends the 6-digit code only to the registered @ua.edu.ph email, enforces strict 120s expiry, supports resend, and resets password."""
         import re as _re
         from django.core import mail
 
@@ -551,16 +541,16 @@ class UARestroomCareSystemTests(TestCase):
         self.assertEqual(sent.to, ['john.doe@ua.edu.ph'])
         self.assertEqual(sent.subject, '[UA RESTROOMCARE] Password Reset OTP Verification Code')
         self.assertIn('never share this code', sent.body)
-        self.assertIn('expires in 1 minute', sent.body)
+        self.assertIn('expires in 2 minutes', sent.body)
         code_match = _re.search(r'code is: (\d{6})', sent.body)
         self.assertIsNotNone(code_match)
         code = code_match.group(1)
         verify_page = self.client.get(reverse('password_reset_verify'))
         self.assertContains(verify_page, 'j***@ua.edu.ph')
 
-        # 4. Simulate expiry (> 60 seconds elapsed) -> strict rejection
+        # 4. Simulate expiry (> 120 seconds elapsed) -> strict rejection
         import time as _time
-        future_ts = int(_time.time()) + 65
+        future_ts = int(_time.time()) + 125
         with patch('core.views.time.time', return_value=future_ts):
             exp_resp = self.client.post(reverse('password_reset_verify'), {
                 'otp_code': code,
@@ -568,18 +558,18 @@ class UARestroomCareSystemTests(TestCase):
                 'confirm_password': 'NewStrongPassword123!',
             })
         self.assertEqual(exp_resp.status_code, 200)
-        self.assertContains(exp_resp, "OTP expired after 1 minute. Please request a new code.")
+        self.assertContains(exp_resp, "OTP expired after 2 minutes. Please request a new code.")
         self.student_user.refresh_from_db()
         self.assertFalse(self.student_user.check_password('NewStrongPassword123!'))
 
-        # 5. Resend OTP after expiry emails a fresh valid 60s code
+        # 5. Resend OTP after expiry emails a fresh valid 120s code
         with patch('core.views.time.time', return_value=future_ts):
             resend_resp = self.client.post(reverse('password_reset_resend'))
         self.assertRedirects(resend_resp, reverse('password_reset_verify'))
         self.assertEqual(len(mail.outbox), 2)
         new_code = _re.search(r'code is: (\d{6})', mail.outbox[1].body).group(1)
 
-        # 6. Submitting valid 6-digit OTP within 60s resets password, invalidates OTP, and logs audit event
+        # 6. Submitting valid 6-digit OTP within 120s resets password, invalidates OTP, and logs audit event
         with patch('core.views.time.time', return_value=future_ts + 10):
             ok_resp = self.client.post(reverse('password_reset_verify'), {
                 'otp_code': new_code,

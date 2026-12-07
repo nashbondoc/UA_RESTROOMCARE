@@ -436,7 +436,6 @@ def register_view(request):
             input_first_name = form.cleaned_data['first_name'].strip()
             input_last_name = form.cleaned_data['last_name'].strip()
             input_email = form.cleaned_data['email'].strip().lower()
-            input_phone = form.cleaned_data.get('phone_number', '').strip() or None
             chosen_role = form.cleaned_data['role']
             if chosen_role not in ('student', 'professor'):
                 chosen_role = 'student'
@@ -494,7 +493,6 @@ def register_view(request):
                     submitted_last_name=input_last_name,
                     submitted_email=input_email,
                     submitted_student_id=input_student_id,
-                    submitted_phone_number=input_phone,
                     submitted_password_hash=make_password(form.cleaned_data['password']),
                     id_picture_data=front_b64,
                     id_picture_back_data=back_b64,
@@ -589,7 +587,6 @@ def register_view(request):
                     user=user,
                     role=chosen_role,
                     student_id=input_student_id,
-                    phone_number=input_phone,
                     id_picture=uploaded_front,
                     id_picture_back=uploaded_back,
                     id_picture_data=front_b64,
@@ -602,7 +599,6 @@ def register_view(request):
                     user=user,
                     role=chosen_role,
                     student_id=input_student_id,
-                    phone_number=input_phone,
                     id_picture_data=front_b64,
                     id_picture_back_data=back_b64,
                     is_verified=is_auto_verified
@@ -1329,10 +1325,10 @@ def audit_logs_view(request):
 
 
 # -------------------------------------------------------------
-# 5. ACCOUNT RECOVERY (REGISTERED @ua.edu.ph EMAIL OTP — STRICT 60-SECOND EXPIRY)
+# 5. ACCOUNT RECOVERY (REGISTERED @ua.edu.ph EMAIL OTP — STRICT 2-MINUTE EXPIRY)
 # -------------------------------------------------------------
 
-OTP_TTL_SECONDS = 60
+OTP_TTL_SECONDS = 120
 OTP_MAX_ATTEMPTS = 5
 OTP_HOURLY_LIMIT = 5
 OTP_SESSION_KEY = 'email_otp_reset'
@@ -1344,7 +1340,7 @@ def _hash_otp_code(user_id, otp_code, issued_at):
 
 
 def _issue_email_otp(request, user, email, audit_action="Password Reset OTP Requested"):
-    """Generate a cryptographically random 6-digit OTP valid for strictly 60 seconds,
+    """Generate a cryptographically random 6-digit OTP valid for strictly 120 seconds,
     store its salted hash in the signed session, enforce hourly rate limit, and email it
     to the registered @ua.edu.ph address. When `user` is None (unregistered email) a decoy
     session is created and nothing is sent, so responses never reveal account existence."""
@@ -1389,7 +1385,7 @@ def _issue_email_otp(request, user, email, audit_action="Password Reset OTP Requ
         log_audit_event(
             user,
             audit_action,
-            f"6-digit email OTP dispatched to {mask_email_address(email)} (valid for 60 seconds).",
+            f"6-digit email OTP dispatched to {mask_email_address(email)} (valid for 120 seconds).",
             request,
         )
     return True, None
@@ -1404,7 +1400,7 @@ def _find_recoverable_user(email):
 
 
 def password_reset_otp_request_view(request):
-    """Step 1: Enter registered @ua.edu.ph email to receive a 60s 6-digit OTP by email."""
+    """Step 1: Enter registered @ua.edu.ph email to receive a 2-minute 6-digit OTP by email."""
     if request.user.is_authenticated:
         return redirect('dashboard')
 
@@ -1430,7 +1426,7 @@ def password_reset_otp_request_view(request):
                 messages.info(
                     request,
                     f"OTP sent to {mask_email_address(email)}. "
-                    "It expires in 1 minute (60 seconds)."
+                    "It expires in 2 minutes (120 seconds)."
                 )
                 return redirect('password_reset_verify')
     else:
@@ -1440,7 +1436,7 @@ def password_reset_otp_request_view(request):
 
 
 def password_reset_otp_verify_view(request):
-    """Step 2: Verify 6-digit email OTP strictly within 60 seconds and set a new password."""
+    """Step 2: Verify 6-digit email OTP strictly within 120 seconds and set a new password."""
     if request.user.is_authenticated:
         return redirect('dashboard')
 
@@ -1456,7 +1452,7 @@ def password_reset_otp_verify_view(request):
 
     if request.method == 'POST':
         form = PhoneOTPVerifyResetForm(request.POST)
-        # Strict 60-second expiration check BEFORE accepting any OTP submission
+        # Strict 120-second expiration check BEFORE accepting any OTP submission
         if now > expires_at or not otp_state.get('otp_hash'):
             otp_state['otp_hash'] = ''
             request.session[OTP_SESSION_KEY] = otp_state
@@ -1465,10 +1461,10 @@ def password_reset_otp_verify_view(request):
             log_audit_event(
                 target_user,
                 "Password Reset OTP Expired",
-                f"Rejected expired email OTP submission for {masked_email} after 60-second window.",
+                f"Rejected expired email OTP submission for {masked_email} after 120-second window.",
                 request,
             )
-            messages.error(request, "OTP expired after 1 minute. Please request a new code.")
+            messages.error(request, "OTP expired after 2 minutes. Please request a new code.")
             return render(request, 'core/password_reset_otp_verify.html', {
                 'form': form,
                 'masked_email': masked_email,
@@ -1507,7 +1503,7 @@ def password_reset_otp_verify_view(request):
                 log_audit_event(
                     target_user,
                     "Password Reset Completed (Email OTP)",
-                    f"User '{target_user.email or target_user.username}' reset their password via 60-second email OTP.",
+                    f"User '{target_user.email or target_user.username}' reset their password via 120-second email OTP.",
                     request,
                 )
                 messages.success(
@@ -1527,7 +1523,7 @@ def password_reset_otp_verify_view(request):
 
 
 def password_reset_otp_resend_view(request):
-    """Resend a fresh 6-digit email OTP once the strict 60-second cooldown window expires."""
+    """Resend a fresh 6-digit email OTP once the strict 120-second cooldown window expires."""
     if request.method != 'POST':
         return HttpResponseNotAllowed(['POST'])
 
@@ -1552,7 +1548,7 @@ def password_reset_otp_resend_view(request):
         messages.info(
             request,
             f"A new OTP was sent to {mask_email_address(otp_state['email'])}. "
-            "Valid for 1 minute (60 seconds)."
+            "Valid for 2 minutes (120 seconds)."
         )
     return redirect('password_reset_verify')
 

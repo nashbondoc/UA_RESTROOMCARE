@@ -457,7 +457,7 @@ def send_email_otp(user, to_email, otp_code):
     body = (
         f"Hello {name},\n\n"
         f"Your UA RESTROOMCARE password reset verification code is: {otp_code}\n\n"
-        "This code expires in 1 minute (60 seconds).\n\n"
+        "This code expires in 2 minutes (120 seconds).\n\n"
         "Security reminder: never share this code with anyone. UA RESTROOMCARE staff will never ask for it. "
         "If you did not request a password reset, you can safely ignore this email.\n\n"
         "- UA RESTROOMCARE Security"
