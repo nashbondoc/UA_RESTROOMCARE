@@ -535,6 +535,81 @@ class UARestroomCareSystemTests(TestCase):
             ).exists()
         )
 
+    def test_admin_resolve_report_emails_reporter_once_and_handles_smtp_errors(self):
+        """Transitioning a report to Resolved emails the reporter once with full details, skips duplicates, and logs SMTP errors cleanly."""
+        from django.core import mail
+        from core.utils import restroom_verified_label
+
+        self.student_user.first_name = 'John'
+        self.student_user.last_name = 'Doe'
+        self.student_user.save(update_fields=['first_name', 'last_name'])
+
+        report = RestroomReport.objects.create(
+            user=self.student_user,
+            location=self.location,
+            category='Plumbing',
+            description='Sink drain clogged.',
+            status='Pending',
+        )
+        station_label = restroom_verified_label(self.location)
+        self.client.login(username='admin_boss', password='Password123!')
+
+        # 1. Updating to a non-Resolved status sends no resolution email
+        mail.outbox.clear()
+        self.client.post(reverse('update_status', args=[report.id]), {
+            'status': 'In Progress',
+            'resolution_notes': 'Plumber dispatched.',
+        })
+        self.assertEqual(len(mail.outbox), 0)
+
+        # 2. Transitioning In Progress -> Resolved sends exactly one personalized email
+        resp = self.client.post(reverse('update_status', args=[report.id]), {
+            'status': 'Resolved',
+            'resolution_notes': 'Cleared P-trap and tested drainage.',
+        })
+        self.assertRedirects(resp, reverse('admin_dashboard'))
+        self.assertEqual(len(mail.outbox), 1)
+        sent = mail.outbox[0]
+        self.assertEqual(sent.to, [self.student_user.email])
+        self.assertEqual(
+            sent.subject,
+            f"[UA RESTROOMCARE] Your Restroom Incident Report Has Been Resolved \u2013 {station_label}",
+        )
+        self.assertIn('Hello John Doe,', sent.body)
+        self.assertIn(f"#{report.id}", sent.body)
+        self.assertIn(station_label, sent.body)
+        self.assertIn('Plumbing', sent.body)
+        self.assertIn('Status: Resolved', sent.body)
+        self.assertIn('Resolution Date/Time:', sent.body)
+        self.assertIn('Cleared P-trap and tested drainage.', sent.body)
+        self.assertIn('https://ua-restroomcare.vercel.app', sent.body)
+
+        # 3. Duplicate save while already Resolved does NOT spam another email
+        self.client.post(reverse('update_status', args=[report.id]), {
+            'status': 'Resolved',
+            'resolution_notes': 'Updated internal remark.',
+        })
+        self.assertEqual(len(mail.outbox), 1)
+
+        # 4. SMTP exception is logged via logger.exception and never crashes Admin resolution
+        report2 = RestroomReport.objects.create(
+            user=self.student_user,
+            location=self.location,
+            category='Supplies',
+            description='No paper towels.',
+            status='Pending',
+        )
+        with patch('core.views.send_mail', side_effect=OSError('SMTP auth failed')), \
+             patch('core.views.logger.exception') as mock_log_exc:
+            resp2 = self.client.post(reverse('update_status', args=[report2.id]), {
+                'status': 'Resolved',
+                'resolution_notes': 'Restocked dispenser.',
+            })
+        self.assertRedirects(resp2, reverse('admin_dashboard'))
+        report2.refresh_from_db()
+        self.assertEqual(report2.status, 'Resolved')
+        mock_log_exc.assert_called_once()
+
     def test_admin_navigation_control_center_verifications_audit_logs_stays_authenticated(self):
         """Admin navigating across Control Center, Verifications, and Audit Logs remains authenticated without session logout."""
         login_resp = self.client.post(reverse('admin_login'), {

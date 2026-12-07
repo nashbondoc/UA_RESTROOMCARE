@@ -1304,6 +1304,62 @@ def verify_student(request, profile_id, action):
     return redirect('admin_verifications')
 
 
+def _notify_reporter_of_resolution(report):
+    """Send an automated email to the reporting Student/Faculty member's @ua.edu.ph address
+    when an Admin transitions their incident report to Resolved. Logs SMTP errors without crashing."""
+    user = getattr(report, 'user', None)
+    recipient_email = (getattr(user, 'email', '') or '').strip()
+    if not recipient_email and user and '@' in (user.username or ''):
+        recipient_email = user.username.strip()
+    if not recipient_email or not recipient_email.lower().endswith('@ua.edu.ph'):
+        logger.warning(
+            "User resolution email skipped for Incident Report #%s: reporter has no registered @ua.edu.ph email.",
+            report.id,
+        )
+        return
+
+    station_label = restroom_verified_label(report.location)
+    reporter_name = (user.get_full_name().strip() if user else '') or (user.username if user else 'Student/Faculty')
+    ts = report.updated_at or timezone.now()
+    if timezone.is_aware(ts):
+        ts = timezone.localtime(ts)
+    resolved_at_str = ts.strftime('%Y-%m-%d %I:%M %p %Z').strip()
+    remarks = (report.resolution_notes or '').strip()
+    remarks_line = f"Admin Resolution Remarks: {remarks}\n" if remarks else ""
+
+    subject = f"[UA RESTROOMCARE] Your Restroom Incident Report Has Been Resolved \u2013 {station_label}"
+    body = (
+        f"Hello {reporter_name},\n\n"
+        "Good news! Your campus restroom incident report has been resolved by our facilities team.\n\n"
+        f"Report Reference: #{report.id}\n"
+        f"Verified Restroom Location: {station_label}\n"
+        f"Issue Category: {report.category}\n"
+        "Status: Resolved\n"
+        f"Resolution Date/Time: {resolved_at_str}\n"
+        f"{remarks_line}\n"
+        "You can sign in to view the full update in your portal:\n"
+        "https://ua-restroomcare.vercel.app\n\n"
+        "Thank you for helping keep University of the Assumption restrooms clean and safe.\n"
+        "- UA RESTROOMCARE Facilities Team\n"
+    )
+    from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', None) or getattr(settings, 'EMAIL_HOST_USER', None) or None
+
+    try:
+        send_mail(
+            subject=subject,
+            message=body,
+            from_email=from_email,
+            recipient_list=[recipient_email],
+            fail_silently=False,
+        )
+    except Exception:
+        logger.exception(
+            "Failed to send User resolution email notification for Report #%s to %s",
+            report.id,
+            recipient_email,
+        )
+
+
 @login_required
 def update_report_status(request, report_id):
     """
@@ -1311,6 +1367,7 @@ def update_report_status(request, report_id):
     - Allows setting status to Pending, Under Review, In Progress, Resolved, or Rejected.
     - Attaches resolution or rejection notes.
     - Logs status updates to AuditLog.
+    - Sends a one-time resolution email to the reporter when transitioning to Resolved.
     """
     if not is_admin(request.user):
         messages.error(request, "Access Denied.")
@@ -1330,6 +1387,9 @@ def update_report_status(request, report_id):
                 report.rejection_reason = resolution_notes
 
         report.save()
+
+        if new_status == 'Resolved' and old_status != 'Resolved':
+            _notify_reporter_of_resolution(report)
 
         notes_summary = f" Notes: '{resolution_notes}'" if resolution_notes else ""
         log_audit_event(
