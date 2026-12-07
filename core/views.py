@@ -6,8 +6,10 @@ import base64
 import hashlib
 import secrets
 import datetime
+import logging
 import requests
 from django.conf import settings
+from django.core.mail import send_mail
 from django.utils import timezone
 from django.shortcuts import render, redirect, get_object_or_404
 from django.http import HttpResponseNotAllowed, HttpResponse, FileResponse, Http404, JsonResponse
@@ -67,6 +69,9 @@ from .utils import (
     QR_ARCHIVED_SUFFIX,
     QR_INVALID_MESSAGE,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 def is_admin(user):
@@ -636,6 +641,67 @@ def register_view(request):
 # 3. INCIDENT REPORTING & PHOTO EVIDENCE
 # -------------------------------------------------------------
 
+def _notify_admin_of_new_report(report):
+    """Send an immediate SMTP email alert to ADMIN_NOTIFICATION_EMAIL (or active staff/superusers)
+    when a new incident report is saved. Logs any SMTP error without interrupting report submission."""
+    configured = (getattr(settings, 'ADMIN_NOTIFICATION_EMAIL', '') or '').strip()
+    recipients = [addr.strip() for addr in configured.split(',') if addr.strip()]
+    if not recipients:
+        recipients = list(
+            User.objects.filter(is_active=True)
+            .filter(Q(is_superuser=True) | Q(is_staff=True))
+            .exclude(email__isnull=True)
+            .exclude(email='')
+            .values_list('email', flat=True)
+            .distinct()
+        )
+    if not recipients:
+        logger.warning(
+            "Admin notification skipped for Incident Report #%s: ADMIN_NOTIFICATION_EMAIL is unset and no active staff/superuser emails exist.",
+            report.id,
+        )
+        return
+
+    station_label = restroom_verified_label(report.location)
+    reporter_name = report.user.get_full_name().strip() or report.user.username
+    reporter_email = report.user.email or report.user.username
+    ts = report.created_at or timezone.now()
+    if timezone.is_aware(ts):
+        ts = timezone.localtime(ts)
+    timestamp_str = ts.strftime('%Y-%m-%d %I:%M %p %Z').strip()
+    priority_label = 'URGENT / High Priority' if report.is_urgent else 'Normal'
+
+    subject = f"[UA RESTROOMCARE] New Restroom Incident Report \u2013 {station_label}"
+    body = (
+        "A new restroom incident report has been submitted in UA RESTROOMCARE.\n\n"
+        f"Report Reference: #{report.id}\n"
+        f"Priority: {priority_label}\n"
+        f"Verified Restroom Location: {station_label}\n"
+        f"Issue Category: {report.category}\n"
+        f"Detailed Description: {report.description}\n"
+        f"Reporter: {reporter_name} ({reporter_email})\n"
+        f"Timestamp: {timestamp_str}\n\n"
+        "Review and manage this report in the Admin Control Center:\n"
+        "https://ua-restroomcare.vercel.app\n"
+    )
+    from_email = getattr(settings, 'DEFAULT_FROM_EMAIL', None) or getattr(settings, 'EMAIL_HOST_USER', None) or None
+
+    try:
+        send_mail(
+            subject=subject,
+            message=body,
+            from_email=from_email,
+            recipient_list=recipients,
+            fail_silently=False,
+        )
+    except Exception:
+        logger.exception(
+            "Failed to send Admin incident report notification email for Report #%s to %s",
+            report.id,
+            recipients,
+        )
+
+
 @login_required
 def submit_report(request):
     """
@@ -709,6 +775,8 @@ def submit_report(request):
             except OSError:
                 report.photo = None
                 report.save()
+
+            _notify_admin_of_new_report(report)
 
             log_audit_event(
                 request.user,

@@ -368,6 +368,71 @@ class UARestroomCareSystemTests(TestCase):
         self.assertTrue(report.is_urgent)
         self.assertEqual(report.status, 'Pending')
 
+    def test_submit_report_notifies_admin_email_and_handles_smtp_errors(self):
+        """Saving an incident report emails ADMIN_NOTIFICATION_EMAIL (or active staff fallback) and logs SMTP errors without crashing."""
+        from django.core import mail
+        from django.test import override_settings
+        from core.utils import restroom_verified_label
+
+        self.client.login(username='student_john', password='Password123!')
+        station_label = restroom_verified_label(self.location)
+
+        # 1. Explicit ADMIN_NOTIFICATION_EMAIL configured
+        mail.outbox.clear()
+        with override_settings(ADMIN_NOTIFICATION_EMAIL='facilities-admin@ua.edu.ph'):
+            resp = self.client.post(reverse('submit_report'), {
+                'location': self.location.id,
+                'category': 'Plumbing',
+                'description': 'Broken faucet spraying water.',
+                'photo': create_test_image('faucet.jpg'),
+                'is_urgent': True,
+            })
+        self.assertRedirects(resp, reverse('dashboard'))
+        report = RestroomReport.objects.get(description='Broken faucet spraying water.')
+        self.assertEqual(len(mail.outbox), 1)
+        alert = mail.outbox[0]
+        self.assertEqual(alert.to, ['facilities-admin@ua.edu.ph'])
+        self.assertEqual(
+            alert.subject,
+            f"[UA RESTROOMCARE] New Restroom Incident Report \u2013 {station_label}",
+        )
+        self.assertIn(f"#{report.id}", alert.body)
+        self.assertIn(station_label, alert.body)
+        self.assertIn('Plumbing', alert.body)
+        self.assertIn('Broken faucet spraying water.', alert.body)
+        self.assertIn(self.student_user.email, alert.body)
+        self.assertIn('Timestamp:', alert.body)
+        self.assertIn('https://ua-restroomcare.vercel.app', alert.body)
+
+        # 2. Fallback to active superuser/staff emails when ADMIN_NOTIFICATION_EMAIL is unset
+        mail.outbox.clear()
+        with override_settings(ADMIN_NOTIFICATION_EMAIL=''):
+            resp2 = self.client.post(reverse('submit_report'), {
+                'location': self.location.id,
+                'category': 'Supplies',
+                'description': 'Soap dispenser completely empty.',
+                'photo': create_test_image('soap.jpg'),
+                'is_urgent': False,
+            })
+        self.assertRedirects(resp2, reverse('dashboard'))
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertIn(self.admin_user.email, mail.outbox[0].to)
+
+        # 3. SMTP failure is logged via logger.exception and never crashes report submission
+        with override_settings(ADMIN_NOTIFICATION_EMAIL='facilities-admin@ua.edu.ph'), \
+             patch('core.views.send_mail', side_effect=OSError('SMTP connection refused')), \
+             patch('core.views.logger.exception') as mock_log_exc:
+            resp3 = self.client.post(reverse('submit_report'), {
+                'location': self.location.id,
+                'category': 'Cleanliness',
+                'description': 'Spilled liquid near entrance.',
+                'photo': create_test_image('spill.jpg'),
+                'is_urgent': False,
+            })
+        self.assertRedirects(resp3, reverse('dashboard'))
+        self.assertTrue(RestroomReport.objects.filter(description='Spilled liquid near entrance.').exists())
+        mock_log_exc.assert_called_once()
+
     # -------------------------------------------------------------
     # 4. SECURITY, ANTI-SPAM & RATE LIMITING TESTS
     # -------------------------------------------------------------
